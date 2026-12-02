@@ -1,0 +1,63 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Simulation: Wangen-Ulm (Text)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "meshtastic_sim",
+      "args": ["examples/wangen-ulm.json", "--source", "wangen"],
+      "cwd": "${workspaceFolder}",
+      "env": {"PYTHONPATH": "${workspaceFolder}/src"},
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Simulation: Wangen-Ulm (JSON)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "meshtastic_sim",
+      "args": ["examples/wangen-ulm.json", "--json"],
+      "cwd": "${workspaceFolder}",
+      "env": {"PYTHONPATH": "${workspaceFolder}/src"},
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Simulation: eigenes Szenario",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "meshtastic_sim",
+      "args": ["${input:scenarioPath}", "--source", "${input:sourceNode}"],
+      "cwd": "${workspaceFolder}",
+      "env": {"PYTHONPATH": "${workspaceFolder}/src"},
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Tests (unittest)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "unittest",
+      "args": ["discover", "-s", "tests", "-v"],
+      "cwd": "${workspaceFolder}",
+      "env": {"PYTHONPATH": "${workspaceFolder}/src"},
+      "console": "integratedTerminal",
+      "justMyCode": true
+    }
+  ],
+  "inputs": [
+    {
+      "id": "scenarioPath",
+      "type": "promptString",
+      "description": "Pfad zum Szenario-JSON",
+      "default": "examples/wangen-ulm.json"
+    },
+    {
+      "id": "sourceNode",
+      "type": "promptString",
+      "description": "Quellknoten fuer die Erreichbarkeit",
+      "default": "wangen"
+    }
+  ]
+}
