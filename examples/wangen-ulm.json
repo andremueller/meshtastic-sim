@@ -1,0 +1,9 @@
+{
+  "radio": {"frequency_mhz": 868.0},
+  "hop_limit": 3,
+  "nodes": [
+    {"id": "wangen", "lat": 47.6858, "lon": 9.8342, "tx_power_dbm": 20.0, "antenna_gain_dbi": 2.15, "rx_sensitivity_dbm": -137.0},
+    {"id": "relay-mid", "lat": 48.0435, "lon": 9.9109, "tx_power_dbm": 20.0, "antenna_gain_dbi": 2.15, "rx_sensitivity_dbm": -137.0},
+    {"id": "ulm", "lat": 48.4011, "lon": 9.9876, "tx_power_dbm": 20.0, "antenna_gain_dbi": 2.15, "rx_sensitivity_dbm": -137.0}
+  ]
+}
