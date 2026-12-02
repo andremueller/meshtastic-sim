@@ -11,6 +11,7 @@ from pathlib import Path
 from .models import Scenario
 from .scenario import ScenarioError, load_scenario
 from .simulation import MODEL_INFO, SimulationResult, simulate
+from .visualize import render_html
 
 MODEL_LINE = (
     "Model: free-space path loss (optimistic upper bound); terrain, "
@@ -99,11 +100,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--json", action="store_true", help="emit the full report as JSON"
     )
+    parser.add_argument(
+        "--html",
+        metavar="PATH",
+        type=Path,
+        help="write a self-contained interactive HTML report",
+    )
     parser.add_argument("--source", metavar="NODE_ID", help="show reachability from a node")
     args = parser.parse_args(argv)
 
     if args.json and args.source is not None:
         parser.error("--source cannot be combined with --json")
+    if args.html is not None and args.json:
+        parser.error("--html cannot be combined with --json")
 
     try:
         scenario = load_scenario(args.scenario)
@@ -117,6 +126,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     result = simulate(scenario)
+
+    if args.html is not None:
+        try:
+            args.html.write_text(
+                render_html(scenario, result, source=args.source), encoding="utf-8"
+            )
+        except OSError as exc:
+            print(f"error: cannot write {args.html}: {exc}", file=sys.stderr)
+            return 2
+        return 0
 
     if args.json:
         print(json.dumps(_build_report(scenario, result), indent=2, sort_keys=True))
