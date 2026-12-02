@@ -6,6 +6,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+from meshtastic_sim.geocode import GeocodeError, Place
 from meshtastic_sim.terrain import CallableElevationProvider
 from meshtastic_sim.webapp import make_server
 
@@ -24,11 +25,32 @@ def node_dict(node_id: str, lat: float, **overrides) -> dict:
     return data
 
 
+class FakeGeocoder:
+    def __init__(self):
+        self.calls = []
+        self.error = None
+        self.results = [
+            Place(
+                name="Wangen im Allgäu, Baden-Württemberg, Deutschland",
+                lat=47.6856552,
+                lon=9.8342247,
+                bounding_box=(47.6029327, 47.7737434, 9.7273425, 9.8984816),
+            )
+        ]
+
+    def search(self, query, limit=5):
+        self.calls.append((query, limit))
+        if self.error:
+            raise self.error
+        return self.results
+
+
 class WebAppTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         provider = CallableElevationProvider(lambda lat, lon: 0.0)
-        cls.server = make_server("127.0.0.1", 0, provider)
+        cls.geocoder = FakeGeocoder()
+        cls.server = make_server("127.0.0.1", 0, provider, cls.geocoder)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
@@ -109,6 +131,35 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(len(data["relays"]), data["relay_count"])
         self.assertTrue(all(relay["distance_m"] >= 0 for relay in data["relays"]))
         self.assertGreater(len(data["corridor"]), 1)
+
+    def test_geocode_search(self):
+        status, data = self.json_request(
+            "/api/geocode?q=Wangen%20im%20Allg%C3%A4u"
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["results"]), 1)
+        place = data["results"][0]
+        self.assertIn("Wangen", place["name"])
+        self.assertAlmostEqual(place["lat"], 47.6856552)
+        self.assertEqual(len(place["bounding_box"]), 4)
+        self.assertEqual(self.geocoder.calls[-1][0], "Wangen im Allgäu")
+
+    def test_geocode_requires_query(self):
+        status, data = self.json_request("/api/geocode?q=%20")
+
+        self.assertEqual(status, 400)
+        self.assertIn("q is required", data["error"])
+
+    def test_geocode_failure_is_bad_gateway(self):
+        self.geocoder.error = GeocodeError("upstream down")
+        try:
+            status, data = self.json_request("/api/geocode?q=Ulm")
+        finally:
+            self.geocoder.error = None
+
+        self.assertEqual(status, 502)
+        self.assertIn("upstream down", data["error"])
 
     def test_invalid_scenario_is_rejected(self):
         status, data = self.json_request(

@@ -117,7 +117,7 @@ PYTHONPATH=src python3 -m meshtastic_sim examples/wangen-ulm.json --terrain --so
 
 `--terrain` samples SRTM elevation profiles from the public OpenTopoData API and adds knife-edge diffraction loss over the terrain, including Earth curvature. Results are cached under `~/.cache/meshtastic-sim/elevation.json`; set `MESHTASTIC_SIM_CACHE` to move it. Terrain, fading, clutter, airtime, and traffic remain approximations or omissions; the output labels the result as an optimistic upper bound.
 
-The interactive map places nodes by clicking, computes terrain-aware links and reachability, and plans relay chains with an elevation profile:
+The interactive map searches places through Nominatim, places nodes by clicking, computes terrain-aware links and reachability, and plans relay chains with an elevation profile:
 
 ```bash
 PYTHONPATH=src python3 -m meshtastic_sim.webapp --host 127.0.0.1 --port 8765
