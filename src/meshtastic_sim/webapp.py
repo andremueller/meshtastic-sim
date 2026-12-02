@@ -8,8 +8,10 @@ import math
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from .geo import haversine_m
+from .geocode import GeocodeError, NominatimGeocoder
 from .models import Node, Scenario
 from .planning import plan_relays
 from .scenario import ScenarioError, parse_scenario
@@ -186,7 +188,8 @@ class MapRequestHandler(BaseHTTPRequestHandler):
         self._send_json(status, {"error": message})
 
     def do_GET(self) -> None:
-        if self.path in ("/", "/index.html"):
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
             try:
                 body = (WEB_DIR / "index.html").read_bytes()
             except OSError as exc:
@@ -198,8 +201,26 @@ class MapRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path == "/api/health":
+        if parsed.path == "/api/health":
             self._send_json(HTTPStatus.OK, {"status": "ok"})
+            return
+        if parsed.path == "/api/geocode":
+            query = parse_qs(parsed.query).get("q", [""])[0].strip()
+            if not query:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "q is required")
+                return
+            try:
+                limit = int(parse_qs(parsed.query).get("limit", ["5"])[0])
+            except ValueError:
+                limit = 5
+            try:
+                places = self.server.geocoder.search(query, limit)  # type: ignore[attr-defined]
+            except GeocodeError as exc:
+                self._send_error_json(HTTPStatus.BAD_GATEWAY, str(exc))
+                return
+            self._send_json(
+                HTTPStatus.OK, {"results": [place.as_dict() for place in places]}
+            )
             return
         self._send_error_json(HTTPStatus.NOT_FOUND, "not found")
 
@@ -243,19 +264,30 @@ class MapRequestHandler(BaseHTTPRequestHandler):
 class MapServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, handler, provider: ElevationProvider) -> None:
+    def __init__(
+        self,
+        address,
+        handler,
+        provider: ElevationProvider,
+        geocoder: NominatimGeocoder,
+    ) -> None:
         super().__init__(address, handler)
         self.elevation_provider = provider
+        self.geocoder = geocoder
 
 
 def make_server(
     host: str,
     port: int,
     provider: ElevationProvider | None = None,
+    geocoder: NominatimGeocoder | None = None,
 ) -> MapServer:
     """Create a threaded map server bound to ``host``/``port``."""
     return MapServer(
-        (host, port), MapRequestHandler, provider or OpenTopoDataProvider()
+        (host, port),
+        MapRequestHandler,
+        provider or OpenTopoDataProvider(),
+        geocoder or NominatimGeocoder(),
     )
 
 
