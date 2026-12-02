@@ -11,9 +11,13 @@ dependencies = []
 
 [project.scripts]
 meshtastic-sim = "meshtastic_sim.cli:main"
+meshtastic-sim-web = "meshtastic_sim.webapp:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+meshtastic_sim = ["web/*.html"]

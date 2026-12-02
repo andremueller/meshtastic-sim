@@ -61,6 +61,26 @@ class ScenarioLoaderTests(unittest.TestCase):
         self.assertEqual(scenario.nodes[0].lat, 47.0)
         self.assertEqual(scenario.nodes[1].lon, 10.0)
 
+    def test_terrain_fields_accepted(self):
+        data = self.base()
+        data["nodes"][0]["elevation_m"] = 559.0
+        data["nodes"][0]["antenna_height_m"] = 10.0
+        scenario = load_scenario(self.path_for(data))
+
+        self.assertEqual(scenario.nodes[0].elevation_m, 559.0)
+        self.assertEqual(scenario.nodes[0].antenna_height_m, 10.0)
+        self.assertIsNone(scenario.nodes[1].elevation_m)
+        self.assertEqual(scenario.nodes[1].antenna_height_m, 0.0)
+
+    def test_negative_antenna_height_rejected(self):
+        data = self.base()
+        data["nodes"][0]["antenna_height_m"] = -1
+        self.assert_rejected(data)
+
+    def test_infinite_elevation_rejected(self):
+        raw = json.dumps(self.base()).replace('"antenna_gain_dbi": 2.15', '"antenna_gain_dbi": 2.15, "elevation_m": Infinity', 1)
+        self.assert_rejected(raw)
+
     def test_duplicate_node_id_rejected(self):
         data = self.base()
         data["nodes"][1]["id"] = "a"

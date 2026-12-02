@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>meshtastic-sim map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --panel: #ffffff;
+    --fg: #1b1f27;
+    --muted: #5b6472;
+    --border: #d8dce3;
+    --accent: #2563eb;
+    --ok: #16a34a;
+    --warn: #d97706;
+    --bad: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--fg);
+    background: var(--bg);
+    display: flex;
+  }
+  #panel {
+    width: 370px;
+    min-width: 320px;
+    height: 100%;
+    overflow-y: auto;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 16px;
+  }
+  #panel h1 { font-size: 17px; margin: 0 0 4px; }
+  #panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 0 8px; }
+  #panel h3 { font-size: 13px; margin: 14px 0 6px; }
+  .hint, .muted { color: var(--muted); }
+  .hint { margin: 0 0 12px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .row input { width: 92px; }
+  input, select, button {
+    font: inherit;
+    color: var(--fg);
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 4px 6px;
+  }
+  input[type="number"] { width: 84px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.secondary { background: #eef2f7; }
+  fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 0 0 10px; }
+  legend { color: var(--muted); padding: 0 4px; }
+  .node-row { border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+  .node-head { display: flex; align-items: center; gap: 8px; }
+  .node-head b { min-width: 28px; }
+  .node-head span { color: var(--muted); }
+  .node-head button { margin-left: auto; padding: 0 7px; line-height: 20px; }
+  .node-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-top: 6px; }
+  .node-fields label { display: flex; justify-content: space-between; align-items: center; gap: 4px; color: var(--muted); }
+  .node-fields input { width: 68px; }
+  .elev { color: var(--muted); margin-top: 4px; font-size: 12px; }
+  .plan-box { border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-top: 4px; }
+  .plan-box .pair { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .plan-box select { flex: 1; }
+  #status { margin: 12px 0; min-height: 20px; color: var(--muted); }
+  #status.error { color: var(--bad); }
+  ul { list-style: none; margin: 0 0 10px; padding: 0; }
+  li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid #eef1f5; }
+  li:last-child { border-bottom: 0; }
+  .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 12px; }
+  .model { color: var(--muted); font-size: 12px; border-left: 3px solid var(--warn); padding-left: 8px; }
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #map { flex: 1; min-height: 300px; }
+  #profile { background: var(--panel); border-top: 1px solid var(--border); padding: 10px 14px 4px; display: none; }
+  #profile svg { width: 100%; height: 150px; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -2px; margin-right: 3px; }
+  .node-icon { background: none; border: 0; }
+  .node-dot { display: block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(15, 23, 42, .45); background: #475569; }
+  .node-dot.source { background: var(--accent); }
+  .node-dot.direct { background: var(--ok); }
+  .node-dot.relay1 { background: var(--warn); }
+  .node-dot.relay2 { background: var(--bad); }
+  .node-dot.unreachable { background: #9ca3af; }
+  .node-label { position: absolute; left: 16px; top: -1px; white-space: nowrap; font-size: 12px; color: #0f172a; background: rgba(255,255,255,.85); padding: 0 4px; border-radius: 3px; }
+  .relay-dot { display: block; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; text-align: center; line-height: 22px; font-size: 11px; font-weight: 700; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(15,23,42,.4); }
+  @media (max-width: 760px) {
+    body { flex-direction: column; }
+    #panel { width: 100%; height: auto; max-height: 48%; border-right: 0; border-bottom: 1px solid var(--border); }
+    #map { min-height: 320px; }
+  }
+</style>
+</head>
+<body>
+<aside id="panel">
+  <h1>meshtastic-sim map</h1>
+  <p class="hint">Click the map to place nodes; drag to move them. Elevations come from SRTM via OpenTopoData.</p>
+
+  <div class="row"><label for="freq">Frequency (MHz)</label><input id="freq" type="number" value="868" step="0.1" min="1"></div>
+  <div class="row"><label for="hop">Hop limit</label><input id="hop" type="number" value="3" step="1" min="0" max="7"></div>
+
+  <fieldset>
+    <legend>Defaults for new nodes</legend>
+    <div class="row"><label for="default-tx">TX power (dBm)</label><input id="default-tx" type="number" value="20" step="0.5"></div>
+    <div class="row"><label for="default-gain">Antenna gain (dBi)</label><input id="default-gain" type="number" value="2.15" step="0.05"></div>
+    <div class="row"><label for="default-sens">Sensitivity (dBm)</label><input id="default-sens" type="number" value="-137" step="1"></div>
+    <div class="row"><label for="default-ant">Antenna height (m)</label><input id="default-ant" type="number" value="10" step="1" min="0"></div>
+  </fieldset>
+
+  <div class="row">
+    <button id="load-example" class="secondary">Load Wangen–Ulm</button>
+    <button id="clear" class="secondary">Clear all</button>
+  </div>
+
+  <h2>Nodes</h2>
+  <div id="nodes"><p class="muted">No nodes yet.</p></div>
+
+  <div class="row"><label for="source">Reachability from</label><select id="source"></select></div>
+  <button id="analyze" class="primary" style="width:100%">Analyze mesh</button>
+
+  <h2>Relay planning</h2>
+  <div class="plan-box">
+    <div class="pair">
+      <select id="from"></select>
+      <span>→</span>
+      <select id="to"></select>
+    </div>
+    <div class="row"><label for="relay-ant">Relay antenna height (m)</label><input id="relay-ant" type="number" value="10" step="1" min="0"></div>
+    <div class="row"><label for="relay-tx">Relay TX power (dBm)</label><input id="relay-tx" type="number" value="20" step="0.5"></div>
+    <div class="row"><label for="relay-gain">Relay gain (dBi)</label><input id="relay-gain" type="number" value="2.15" step="0.05"></div>
+    <div class="row"><label for="relay-sens">Relay sensitivity (dBm)</label><input id="relay-sens" type="number" value="-137" step="1"></div>
+    <button id="plan" class="primary" style="width:100%">Plan relays</button>
+  </div>
+
+  <div id="status"></div>
+  <div id="results"></div>
+
+  <div class="legend">
+    <span><i style="background:#2563eb"></i>source</span>
+    <span><i style="background:#16a34a"></i>direct</span>
+    <span><i style="background:#d97706"></i>1 relay</span>
+    <span><i style="background:#dc2626"></i>2+ relays</span>
+    <span><i style="background:#9ca3af"></i>unreachable</span>
+  </div>
+</aside>
+
+<main id="main">
+  <div id="map"></div>
+  <div id="profile"><svg id="profile-svg" viewBox="0 0 800 150" preserveAspectRatio="none"></svg></div>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+
+const map = L.map("map", { zoomControl: true }).setView([47.95, 9.95], 9);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+}).addTo(map);
+
+const nodeLayer = L.layerGroup().addTo(map);
+const linkLayer = L.layerGroup().addTo(map);
+const planLayer = L.layerGroup().addTo(map);
+
+const state = {
+  nodes: [],
+  links: [],
+  clusters: [],
+  reachability: {},
+  model: null,
+  source: null,
+  analyzed: false,
+};
+let nextId = 1;
+
+const $ = (id) => document.getElementById(id);
+const num = (id) => Number.parseFloat($(id).value);
+const int = (id) => Number.parseInt($(id).value, 10);
+const nodeById = (id) => state.nodes.find((node) => node.id === id);
+
+function stripNode(node) {
+  return {
+    id: node.id,
+    lat: node.lat,
+    lon: node.lon,
+    tx_power_dbm: node.tx_power_dbm,
+    antenna_gain_dbi: node.antenna_gain_dbi,
+    rx_sensitivity_dbm: node.rx_sensitivity_dbm,
+    elevation_m: node.elevation_m ?? null,
+    antenna_height_m: node.antenna_height_m,
+  };
+}
+
+function setStatus(text, isError) {
+  const status = $("status");
+  status.textContent = text;
+  status.className = isError ? "error" : "";
+}
+
+function setBusy(busy, text) {
+  $("analyze").disabled = busy;
+  $("plan").disabled = busy;
+  if (busy && text) setStatus(text);
+}
+
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+function dotClass(node) {
+  if (!state.analyzed) return "";
+  if (node.id === state.source) return "source";
+  const reach = state.reachability[state.source] || {};
+  if (!(node.id in reach)) return "unreachable";
+  if (reach[node.id] === 0) return "direct";
+  if (reach[node.id] === 1) return "relay1";
+  return "relay2";
+}
+
+function renderMarkers() {
+  nodeLayer.clearLayers();
+  for (const node of state.nodes) {
+    const icon = L.divIcon({
+      className: "node-icon",
+      html: `<span class="node-dot ${dotClass(node)}"></span><span class="node-label">${node.id}</span>`,
+      iconSize: [0, 0],
+    });
+    const marker = L.marker([node.lat, node.lon], {
+      icon,
+      draggable: true,
+      keyboard: false,
+      title: node.id,
+    });
+    marker.on("dragend", (event) => {
+      const point = event.target.getLatLng();
+      node.lat = point.lat;
+      node.lon = point.lng;
+      invalidate();
+      renderNodeList();
+    });
+    marker.on("click", () => {
+      state.source = node.id;
+      $("source").value = node.id;
+      renderMarkers();
+      renderResults();
+    });
+    marker.bindTooltip(
+      `${node.id}<br>${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}` +
+        (node.elevation_m != null ? `<br>${Math.round(node.elevation_m)} m ground` : ""),
+    );
+    marker.addTo(nodeLayer);
+  }
+}
+
+function renderLinks() {
+  linkLayer.clearLayers();
+  const groups = new Map();
+  for (const link of state.links) {
+    const key = [link.tx, link.rx].sort().join("|");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(link);
+  }
+  for (const pair of groups.values()) {
+    const a = nodeById(pair[0].tx);
+    const b = nodeById(pair[0].rx);
+    if (!a || !b) continue;
+    const both = pair.every((link) => link.connected);
+    const any = pair.some((link) => link.connected);
+    const color = both ? "#16a34a" : any ? "#d97706" : "#dc2626";
+    const line = L.polyline(
+      [
+        [a.lat, a.lon],
+        [b.lat, b.lon],
+      ],
+      { color, weight: 2.5, opacity: 0.85, dashArray: both ? null : "7 6" },
+    );
+    line.bindTooltip(
+      pair
+        .map(
+          (link) =>
+            `${link.tx} → ${link.rx}: margin ${link.margin_db.toFixed(1)} dB, ` +
+            `${(link.distance_m / 1000).toFixed(1)} km` +
+            (link.terrain_loss_db > 0
+              ? `<br>terrain +${link.terrain_loss_db.toFixed(1)} dB`
+              : ""),
+        )
+        .join("<br>"),
+    );
+    line.addTo(linkLayer);
+  }
+}
+
+function renderNodeList() {
+  const container = $("nodes");
+  if (!state.nodes.length) {
+    container.innerHTML = '<p class="muted">Click the map to add a node.</p>';
+    return;
+  }
+  container.innerHTML = state.nodes
+    .map(
+      (node) => `
+      <div class="node-row" data-id="${node.id}">
+        <div class="node-head"><b>${node.id}</b><span class="mono">${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}</span><button data-del="${node.id}" title="Remove">×</button></div>
+        <div class="node-fields">
+          <label>tx <input data-field="tx_power_dbm" type="number" step="0.5" value="${node.tx_power_dbm}"></label>
+          <label>gain <input data-field="antenna_gain_dbi" type="number" step="0.1" value="${node.antenna_gain_dbi}"></label>
+          <label>sens <input data-field="rx_sensitivity_dbm" type="number" step="1" value="${node.rx_sensitivity_dbm}"></label>
+          <label>ant <input data-field="antenna_height_m" type="number" step="1" min="0" value="${node.antenna_height_m}"></label>
+        </div>
+        <div class="elev">${node.elevation_m == null ? "ground elevation: —" : `ground elevation: ${Math.round(node.elevation_m)} m`}</div>
+      </div>`,
+    )
+    .join("");
+}
+
+function refreshSelect(select, keep) {
+  const current = keep ?? select.value;
+  select.innerHTML = state.nodes
+    .map((node) => `<option value="${node.id}">${node.id}</option>`)
+    .join("");
+  if (state.nodes.some((node) => node.id === current)) select.value = current;
+}
+
+function invalidate() {
+  state.analyzed = false;
+  state.links = [];
+  state.reachability = {};
+  linkLayer.clearLayers();
+  planLayer.clearLayers();
+  $("profile").style.display = "none";
+  $("results").innerHTML = "";
+  setStatus("");
+  renderMarkers();
+}
+
+function addNode(latlng) {
+  if (state.nodes.length >= 12) {
+    setStatus("Limit of 12 nodes reached.", true);
+    return;
+  }
+  const node = {
+    id: `n${nextId++}`,
+    lat: latlng.lat,
+    lon: latlng.lng,
+    tx_power_dbm: num("default-tx"),
+    antenna_gain_dbi: num("default-gain"),
+    rx_sensitivity_dbm: num("default-sens"),
+    antenna_height_m: num("default-ant"),
+    elevation_m: null,
+  };
+  state.nodes.push(node);
+  if (!state.source) state.source = node.id;
+  invalidate();
+  refreshSelect($("source"), state.source);
+  refreshSelect($("from"));
+  refreshSelect($("to"));
+  renderNodeList();
+}
+
+function removeNode(id) {
+  state.nodes = state.nodes.filter((node) => node.id !== id);
+  if (state.source === id) state.source = state.nodes[0]?.id ?? null;
+  invalidate();
+  renderNodeList();
+  refreshSelect($("source"), state.source);
+  refreshSelect($("from"));
+  refreshSelect($("to"));
+}
+
+function renderResults() {
+  if (!state.analyzed) {
+    $("results").innerHTML = "";
+    return;
+  }
+  const reach = state.reachability[state.source] || {};
+  const destinations = Object.entries(reach).sort(
+    (a, b) => a[1] - b[1] || a[0].localeCompare(b[0]),
+  );
+  const directDistances = state.links
+    .filter((link) => link.tx === state.source && link.connected)
+    .map((link) => link.distance_m);
+  const directMax = directDistances.length ? Math.max(...directDistances) : 0;
+  const rows = destinations.length
+    ? destinations
+        .map(
+          ([id, relays]) =>
+            `<li><span>${id}</span><span>${relays === 0 ? "direct" : `${relays} relay(s)`}</span></li>`,
+        )
+        .join("")
+    : '<li><span class="muted">no other node reachable</span></li>';
+  const clusters = state.clusters
+    .map((cluster) => `<li class="mono">[${cluster.join(", ")}]</li>`)
+    .join("");
+  $("results").innerHTML = `
+    <h3>Reachable from ${state.source}</h3>
+    <p class="muted">Direct reach: ${(directMax / 1000).toFixed(1)} km · hop limit ${int("hop")}</p>
+    <ul>${rows}</ul>
+    <h3>Mutual-link clusters (${state.clusters.length})</h3>
+    <ul>${clusters}</ul>
+    <p class="model">${state.model ? state.model.note : ""}</p>`;
+}
+
+async function analyze() {
+  if (!state.nodes.length) {
+    setStatus("Place at least one node first.", true);
+    return;
+  }
+  setBusy(true, "Fetching SRTM elevations and computing links…");
+  try {
+    const data = await post("/api/simulate", {
+      radio: { frequency_mhz: num("freq") },
+      hop_limit: int("hop"),
+      nodes: state.nodes.map(stripNode),
+    });
+    state.links = data.links;
+    state.clusters = data.clusters;
+    state.reachability = data.reachability;
+    state.model = data.model;
+    state.analyzed = true;
+    for (const node of data.nodes) {
+      const local = nodeById(node.id);
+      if (local) local.elevation_m = node.elevation_m;
+    }
+    if (!state.source || !nodeById(state.source)) {
+      state.source = state.nodes[0].id;
+      $("source").value = state.source;
+    }
+    renderMarkers();
+    renderLinks();
+    renderNodeList();
+    renderResults();
+    setStatus(
+      `Analyzed ${data.links.length} directed links · ${data.links.filter((link) => link.connected).length} connected.`,
+    );
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function numberedIcon(number) {
+  return L.divIcon({
+    className: "node-icon",
+    html: `<span class="relay-dot">${number}</span>`,
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+  });
+}
+
+function drawPlan(plan) {
+  planLayer.clearLayers();
+  const points = [[nodeById(plan.start).lat, nodeById(plan.start).lon]];
+  plan.relays.forEach((relay, index) => {
+    points.push([relay.lat, relay.lon]);
+    L.marker([relay.lat, relay.lon], { icon: numberedIcon(index + 1) })
+      .bindTooltip(
+        `Relay ${index + 1}<br>${relay.lat.toFixed(4)}, ${relay.lon.toFixed(4)}` +
+          `<br>${Math.round(relay.elevation_m)} m ground`,
+      )
+      .addTo(planLayer);
+  });
+  const end = nodeById(plan.end);
+  points.push([end.lat, end.lon]);
+  L.polyline(points, { color: "#2563eb", weight: 2, dashArray: "4 5" }).addTo(planLayer);
+}
+
+function drawProfile(plan) {
+  const samples = plan.corridor;
+  if (!samples.length) return;
+  const W = 800, H = 150, P = 34;
+  const total = samples[samples.length - 1].distance_m || 1;
+  const values = samples.flatMap((sample) => [sample.elevation_m, sample.line_height_m]);
+  const minimum = Math.min(...values) - 15;
+  const maximum = Math.max(...values) + 15;
+  const x = (distance) => P + (distance / total) * (W - 2 * P);
+  const y = (height) => H - 22 - ((height - minimum) / (maximum - minimum || 1)) * (H - 46);
+  let terrain = `M ${x(samples[0].distance_m)} ${y(samples[0].elevation_m)}`;
+  for (const sample of samples) terrain += ` L ${x(sample.distance_m)} ${y(sample.elevation_m)}`;
+  terrain += ` L ${x(total)} ${H - 22} L ${P} ${H - 22} Z`;
+  const los = `M ${x(0)} ${y(samples[0].line_height_m)} L ${x(total)} ${y(samples[samples.length - 1].line_height_m)}`;
+  const relays = plan.relays
+    .map((relay) => `<circle cx="${x(relay.distance_m)}" cy="${y(relay.elevation_m)}" r="4" fill="#2563eb"/>`)
+    .join("");
+  $("profile-svg").innerHTML = `
+    <path d="${terrain}" fill="#dbeafe" stroke="#60a5fa" stroke-width="1.2"/>
+    <path d="${los}" fill="none" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="6 4"/>
+    ${relays}
+    <text x="${P}" y="15" font-size="11" fill="#334155">Terrain profile · ${(total / 1000).toFixed(1)} km · direct margin ${plan.direct_margin_db.toFixed(1)} dB</text>
+    <text x="${P}" y="${H - 8}" font-size="10" fill="#64748b">${Math.round(minimum)} m</text>
+    <text x="${W - P - 46}" y="${H - 8}" font-size="10" fill="#64748b">${Math.round(maximum)} m</text>`;
+  $("profile").style.display = "block";
+}
+
+function renderPlanSummary(plan) {
+  const modules = plan.reachable
+    ? `${plan.relay_count} additional LoRa module(s)`
+    : "No relay chain found";
+  const fit = plan.reachable
+    ? plan.within_hop_limit
+      ? `within hop limit ${int("hop")}`
+      : `exceeds hop limit ${int("hop")}`
+    : "";
+  const hops = plan.hops
+    .map(
+      (hop) =>
+        `<li><span>${hop.tx} → ${hop.rx}</span><span>${(hop.distance_m / 1000).toFixed(1)} km · ${hop.margin_db.toFixed(1)} dB</span></li>`,
+    )
+    .join("");
+  $("results").innerHTML = `
+    <h3>Relay plan: ${plan.start} → ${plan.end}</h3>
+    <p><b>${modules}</b> ${fit ? `· ${fit}` : ""}</p>
+    <p class="muted">Span ${(plan.distance_m / 1000).toFixed(1)} km · direct margin ${plan.direct_margin_db.toFixed(1)} dB · ${plan.reason}</p>
+    <ul>${hops}</ul>`;
+}
+
+async function planRoute() {
+  const from = $("from").value;
+  const to = $("to").value;
+  if (!from || !to || from === to) {
+    setStatus("Select two different nodes.", true);
+    return;
+  }
+  setBusy(true, "Sampling the terrain corridor and planning relays…");
+  try {
+    const plan = await post("/api/plan", {
+      radio: { frequency_mhz: num("freq") },
+      hop_limit: int("hop"),
+      start: stripNode(nodeById(from)),
+      end: stripNode(nodeById(to)),
+      relay: {
+        tx_power_dbm: num("relay-tx"),
+        antenna_gain_dbi: num("relay-gain"),
+        rx_sensitivity_dbm: num("relay-sens"),
+        antenna_height_m: num("relay-ant"),
+      },
+    });
+    drawPlan(plan);
+    drawProfile(plan);
+    renderPlanSummary(plan);
+    setStatus(
+      plan.reachable
+        ? `Plan ready: ${plan.relay_count} additional module(s).`
+        : "No relay chain found.",
+    );
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function loadExample() {
+  state.nodes = [];
+  nextId = 1;
+  const examples = [
+    ["wangen", 47.6858, 9.8342],
+    ["relay-mid", 48.0435, 9.9109],
+    ["ulm", 48.4011, 9.9876],
+  ];
+  for (const [id, lat, lon] of examples) {
+    state.nodes.push({
+      id,
+      lat,
+      lon,
+      tx_power_dbm: num("default-tx"),
+      antenna_gain_dbi: num("default-gain"),
+      rx_sensitivity_dbm: num("default-sens"),
+      antenna_height_m: num("default-ant"),
+      elevation_m: null,
+    });
+  }
+  state.source = "wangen";
+  invalidate();
+  refreshSelect($("source"), "wangen");
+  refreshSelect($("from"), "wangen");
+  refreshSelect($("to"), "ulm");
+  renderNodeList();
+  map.fitBounds(
+    L.latLngBounds(state.nodes.map((node) => [node.lat, node.lon])).pad(0.25),
+  );
+}
+
+$("nodes").addEventListener("change", (event) => {
+  const row = event.target.closest(".node-row");
+  const field = event.target.dataset.field;
+  if (!row || !field) return;
+  const node = nodeById(row.dataset.id);
+  const value = Number.parseFloat(event.target.value);
+  if (!node || !Number.isFinite(value)) return;
+  node[field] = value;
+  invalidate();
+});
+$("nodes").addEventListener("click", (event) => {
+  const id = event.target.dataset.del;
+  if (id) removeNode(id);
+});
+$("source").addEventListener("change", () => {
+  state.source = $("source").value;
+  renderMarkers();
+  renderResults();
+});
+$("analyze").addEventListener("click", analyze);
+$("plan").addEventListener("click", planRoute);
+$("load-example").addEventListener("click", loadExample);
+$("clear").addEventListener("click", () => {
+  state.nodes = [];
+  state.source = null;
+  nextId = 1;
+  state.analyzed = false;
+  state.links = [];
+  state.reachability = {};
+  nodeLayer.clearLayers();
+  linkLayer.clearLayers();
+  planLayer.clearLayers();
+  $("profile").style.display = "none";
+  $("results").innerHTML = "";
+  setStatus("");
+  renderNodeList();
+  refreshSelect($("source"));
+  refreshSelect($("from"));
+  refreshSelect($("to"));
+});
+map.on("click", (event) => addNode(event.latlng));
+
+setTimeout(() => map.invalidateSize(), 50);
+renderNodeList();
+</script>
+</body>
+</html>

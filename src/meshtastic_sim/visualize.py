@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 from .models import Scenario
-from .simulation import MODEL_INFO, SimulationResult
+from .simulation import SimulationResult
 
 _TEMPLATE = """<!doctype html>
 <html lang="en">
@@ -188,7 +188,7 @@ const relayLabel = (count) => count === 0 ? "direct" : count === 1 ? "1 relay" :
 document.getElementById("meta").textContent =
   `${data.nodes.length} nodes · ${fmt(data.radio.frequency_mhz, 1)} MHz · hop limit ${data.hop_limit}`;
 document.getElementById("model").textContent =
-  `Model: ${data.model.propagation} path loss (${data.model.note}) Terrain and traffic are not modeled.`;
+  `Model: ${data.model.propagation} (${data.model.note})`;
 
 const title = document.getElementById("title");
 title.textContent = `meshtastic-sim — ${data.nodes.length}-node scenario`;
@@ -260,9 +260,10 @@ for (const link of data.links) {
   });
   const detail =
     `${link.tx} → ${link.rx}\n` +
-    `${fmt(link.distance_m / 1000, 1)} km · FSPL ${fmt(link.path_loss_db, 1)} dB\n` +
+    `${fmt(link.distance_m / 1000, 1)} km · loss ${fmt(link.path_loss_db, 1)} dB\n` +
     `rx ${fmt(link.rx_power_dbm, 1)} dBm · margin ${fmt(link.margin_db, 1)} dB\n` +
-    `${link.connected ? "connected" : "below sensitivity"}`;
+    `${link.connected ? "connected" : "below sensitivity"}` +
+    (link.terrain_loss_db > 0 ? `\nterrain ${fmt(link.terrain_loss_db, 1)} dB` : "");
   const hit = element("path", {
     d: `M ${startX} ${startY} Q ${cx} ${cy} ${endX} ${endY}`,
     class: "link-hit",
@@ -378,7 +379,7 @@ def render_html(
     data = {
         "radio": {"frequency_mhz": scenario.radio.frequency_mhz},
         "hop_limit": scenario.hop_limit,
-        "model": dict(MODEL_INFO),
+        "model": dict(result.model),
         "nodes": [
             {
                 "id": node.id,
@@ -387,6 +388,8 @@ def render_html(
                 "tx_power_dbm": node.tx_power_dbm,
                 "antenna_gain_dbi": node.antenna_gain_dbi,
                 "rx_sensitivity_dbm": node.rx_sensitivity_dbm,
+                "elevation_m": result.elevations.get(node.id, node.elevation_m),
+                "antenna_height_m": node.antenna_height_m,
             }
             for node in scenario.nodes
         ],
@@ -398,6 +401,7 @@ def render_html(
                 "path_loss_db": link.path_loss_db,
                 "rx_power_dbm": link.rx_power_dbm,
                 "margin_db": link.margin_db,
+                "terrain_loss_db": link.terrain_loss_db,
                 "connected": link.connected,
             }
             for link in result.links
