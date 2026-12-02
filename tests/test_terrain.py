@@ -1,5 +1,6 @@
 """Tests for terrain sampling and diffraction loss."""
 
+import math
 import unittest
 
 from meshtastic_sim.geo import haversine_m, interpolate_great_circle
@@ -63,6 +64,26 @@ class ProfileTests(unittest.TestCase):
         self.assertTrue(profile.obstructed)
         self.assertGreater(profile.loss_db, 20.0)
         self.assertEqual(profile.obstruction_index, 10)
+        self.assertAlmostEqual(profile.loss_db, profile.single_edge_loss_db)
+
+    def test_two_ridges_add_multiple_edge_loss(self):
+        points = interpolate_great_circle(47.0, 9.0, 47.027, 9.0, 31)
+        elevations = [0.0] * 31
+        elevations[10] = 250.0
+        elevations[20] = 250.0
+        profile = analyze_terrain(points, elevations, 868.0, 10.0, 10.0)
+
+        self.assertGreater(profile.loss_db, profile.single_edge_loss_db)
+        self.assertGreater(profile.loss_db, 40.0)
+
+    def test_first_fresnel_radius(self):
+        points = interpolate_great_circle(47.0, 9.0, 47.018, 9.0, 21)
+        profile = analyze_terrain(points, [0.0] * 21, 868.0, 10.0, 10.0)
+        radius = profile.samples[10].fresnel_radius_m
+
+        wavelength = 299_792_458.0 / (868.0 * 1e6)
+        expected = math.sqrt(wavelength * 1000.0 * 1000.0 / 2000.0)
+        self.assertAlmostEqual(radius, expected, delta=0.5)
 
     def test_earth_curvature_obstructs_long_sea_path(self):
         points = interpolate_great_circle(47.0, 9.0, 47.9, 9.0, 100)

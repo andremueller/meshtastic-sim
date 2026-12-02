@@ -76,6 +76,18 @@ class RelayPlanningTests(unittest.TestCase):
         self.assertFalse(plan.within_hop_limit)
         self.assertIn("hop limit 1", plan.reason)
 
+    def test_single_relay_is_balanced(self):
+        plan = plan_relays(
+            node(47.0, "a", rx_sensitivity_dbm=-100.0),
+            node(47.36, "b", rx_sensitivity_dbm=-100.0),
+            FREQUENCY_MHZ,
+            FLAT,
+            relay_rx_sensitivity_dbm=-100.0,
+        )
+
+        self.assertEqual(plan.relay_count, 1)
+        self.assertGreater(min(hop.distance_m for hop in plan.hops), 15_000)
+
     def test_corridor_keeps_endpoint_elevations(self):
         plan = plan_relays(
             node(47.0, "a", elevation_m=1200.0),

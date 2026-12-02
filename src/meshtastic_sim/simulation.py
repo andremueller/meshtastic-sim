@@ -19,10 +19,10 @@ MODEL_INFO = {
 }
 
 TERRAIN_MODEL_INFO = {
-    "propagation": "free_space+knife_edge",
+    "propagation": "free_space+bullington",
     "terrain_modeled": True,
     "traffic_modeled": False,
-    "note": "SRTM-sampled terrain with knife-edge diffraction; optimistic upper bound.",
+    "note": "SRTM terrain with Bullington multiple-edge diffraction; optimistic upper bound.",
 }
 
 

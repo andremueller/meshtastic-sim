@@ -115,7 +115,7 @@ PYTHONPATH=src python3 -m meshtastic_sim examples/wangen-ulm.json --html report.
 PYTHONPATH=src python3 -m meshtastic_sim examples/wangen-ulm.json --terrain --source wangen
 ```
 
-`--terrain` samples SRTM elevation profiles from the public OpenTopoData API and adds knife-edge diffraction loss over the terrain, including Earth curvature. Results are cached under `~/.cache/meshtastic-sim/elevation.json`; set `MESHTASTIC_SIM_CACHE` to move it. Terrain, fading, clutter, airtime, and traffic remain approximations or omissions; the output labels the result as an optimistic upper bound.
+`--terrain` samples 1-arcsecond SRTM tiles (Skadi, AWS Open Data), downloaded lazily and cached under `~/.cache/meshtastic-sim/srtm`; set `MESHTASTIC_SIM_DEM_CACHE` to move it. Each profile gets free-space loss plus Bullington multiple-edge diffraction over the terrain, including Earth curvature; the map's elevation profile shows the first Fresnel zone. `--terrain-source api` uses the public OpenTopoData API instead (cached under `~/.cache/meshtastic-sim/elevation.json`). Terrain, fading, clutter, airtime, and traffic remain approximations or omissions; the output labels the result as an optimistic upper bound.
 
 The interactive map searches places through Nominatim, places nodes by clicking, computes terrain-aware links and reachability, and plans relay chains with an elevation profile:
 
@@ -123,7 +123,7 @@ The interactive map searches places through Nominatim, places nodes by clicking,
 PYTHONPATH=src python3 -m meshtastic_sim.webapp --host 127.0.0.1 --port 8765
 ```
 
-Open `http://127.0.0.1:8765/`. Map tiles come from OpenStreetMap and the page loads Leaflet from unpkg, so the browser needs network access; relay planning requires the elevation service. Bind to localhost unless you deliberately expose the map.
+Open `http://127.0.0.1:8765/`. The map defaults to local SRTM tiles (`--elevation-source api` switches to OpenTopoData). Map tiles come from OpenStreetMap and the page loads Leaflet from unpkg, so the browser needs network access; relay planning requires the elevation source. Bind to localhost unless you deliberately expose the map.
 
 ## Proposed implementation
 
