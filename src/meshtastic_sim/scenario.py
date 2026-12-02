@@ -85,7 +85,7 @@ def _node(value: object, path: str, seen_ids: set[str]) -> Node:
         obj,
         path,
         {"id", "lat", "lon", "tx_power_dbm", "antenna_gain_dbi"},
-        {"rx_sensitivity_dbm"},
+        {"rx_sensitivity_dbm", "elevation_m", "antenna_height_m"},
     )
 
     node_id = obj["id"]
@@ -95,6 +95,7 @@ def _node(value: object, path: str, seen_ids: set[str]) -> Node:
         _fail(f"{path}.id", f"duplicate node id {node_id!r}")
     seen_ids.add(node_id)
 
+    elevation = obj.get("elevation_m")
     return Node(
         id=node_id,
         lat=_number(obj["lat"], f"{path}.lat", minimum=-90.0, maximum=90.0),
@@ -106,25 +107,24 @@ def _node(value: object, path: str, seen_ids: set[str]) -> Node:
         rx_sensitivity_dbm=_number(
             obj.get("rx_sensitivity_dbm", -137.0), f"{path}.rx_sensitivity_dbm"
         ),
+        elevation_m=(
+            None
+            if elevation is None
+            else _number(
+                elevation, f"{path}.elevation_m", minimum=-500.0, maximum=9000.0
+            )
+        ),
+        antenna_height_m=_number(
+            obj.get("antenna_height_m", 0.0),
+            f"{path}.antenna_height_m",
+            minimum=0.0,
+            maximum=500.0,
+        ),
     )
 
 
-def load_scenario(path: str | Path) -> Scenario:
-    """Load and validate a UTF-8 JSON scenario.
-
-    Every failure (unreadable file, invalid JSON, schema violation) is raised
-    as :class:`ScenarioError`; unknown keys are rejected.
-    """
-    source = Path(path)
-    try:
-        text = source.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ScenarioError(f"{source}: cannot read scenario: {exc}") from exc
-    try:
-        raw = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ScenarioError(f"{source}: invalid JSON: {exc}") from exc
-
+def parse_scenario(raw: object) -> Scenario:
+    """Validate an already-parsed scenario mapping."""
     root = _object(raw, "scenario")
     _require_keys(root, "scenario", {"radio", "hop_limit", "nodes"})
 
@@ -154,3 +154,21 @@ def load_scenario(path: str | Path) -> Scenario:
         hop_limit=hop_limit,
         nodes=nodes,
     )
+
+
+def load_scenario(path: str | Path) -> Scenario:
+    """Load and validate a UTF-8 JSON scenario.
+
+    Every failure (unreadable file, invalid JSON, schema violation) is raised
+    as :class:`ScenarioError`; unknown keys are rejected.
+    """
+    source = Path(path)
+    try:
+        text = source.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ScenarioError(f"{source}: cannot read scenario: {exc}") from exc
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ScenarioError(f"{source}: invalid JSON: {exc}") from exc
+    return parse_scenario(raw)

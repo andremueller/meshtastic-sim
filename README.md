@@ -2,7 +2,7 @@
 
 A planned Meshtastic network simulator and Linux radio emulator for exploring coverage, mesh connectivity, and relay placement without deploying hardware first.
 
-**Status:** Concept stage. This repository currently documents the intended scope; no simulator, emulator, or installation workflow is implemented yet. Python is the preferred implementation language, subject to validation of performance and protocol compatibility.
+**Status:** Early implementation. A minimal Python simulation slice (free-space and terrain-aware link budgets, reachability, relay planning) and a local map UI exist; the full simulator and Linux radio emulator remain concepts. Python is the preferred implementation language, subject to validation of performance and protocol compatibility.
 
 ## Goals
 
@@ -102,6 +102,28 @@ The emulator must implement the device behavior needed for the app to:
 Delivery status must reflect simulated packet handling, including losses and acknowledgment paths, rather than treating every submitted message as successful. Unsupported operations must follow the pinned protocol's error semantics rather than pretending to succeed.
 
 Bind locally by default; exposing the endpoint to a phone should be an explicit configuration choice on a trusted network. Keep simulated traffic isolated from real radios and public MQTT services unless a user deliberately enables an integration.
+
+## Running the current implementation
+
+The simulation core uses only the Python standard library (3.11+). No installation is required; put `src` on `PYTHONPATH`.
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+PYTHONPATH=src python3 -m meshtastic_sim examples/wangen-ulm.json --source wangen
+PYTHONPATH=src python3 -m meshtastic_sim examples/wangen-ulm.json --json
+PYTHONPATH=src python3 -m meshtastic_sim examples/wangen-ulm.json --html report.html
+PYTHONPATH=src python3 -m meshtastic_sim examples/wangen-ulm.json --terrain --source wangen
+```
+
+`--terrain` samples SRTM elevation profiles from the public OpenTopoData API and adds knife-edge diffraction loss over the terrain, including Earth curvature. Results are cached under `~/.cache/meshtastic-sim/elevation.json`; set `MESHTASTIC_SIM_CACHE` to move it. Terrain, fading, clutter, airtime, and traffic remain approximations or omissions; the output labels the result as an optimistic upper bound.
+
+The interactive map places nodes by clicking, computes terrain-aware links and reachability, and plans relay chains with an elevation profile:
+
+```bash
+PYTHONPATH=src python3 -m meshtastic_sim.webapp --host 127.0.0.1 --port 8765
+```
+
+Open `http://127.0.0.1:8765/`. Map tiles come from OpenStreetMap and the page loads Leaflet from unpkg, so the browser needs network access; relay planning requires the elevation service. Bind to localhost unless you deliberately expose the map.
 
 ## Proposed implementation
 

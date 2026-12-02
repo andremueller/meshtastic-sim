@@ -10,18 +10,23 @@ from pathlib import Path
 
 from .models import Scenario
 from .scenario import ScenarioError, load_scenario
-from .simulation import MODEL_INFO, SimulationResult, simulate
+from .simulation import SimulationResult, simulate
+from .terrain import OpenTopoDataProvider, TerrainError
 from .visualize import render_html
 
 MODEL_LINE = (
     "Model: free-space path loss (optimistic upper bound); terrain, "
     "obstruction, fading, and traffic are not modeled."
 )
+TERRAIN_MODEL_LINE = (
+    "Model: free-space path loss plus knife-edge terrain diffraction "
+    "(SRTM-sampled, 4/3 Earth); traffic, fading, and clutter are not modeled."
+)
 
 
 def _build_report(scenario: Scenario, result: SimulationResult) -> dict:
     return {
-        "model": dict(MODEL_INFO),
+        "model": dict(result.model),
         "radio": {"frequency_mhz": scenario.radio.frequency_mhz},
         "hop_limit": scenario.hop_limit,
         "nodes": [
@@ -32,6 +37,8 @@ def _build_report(scenario: Scenario, result: SimulationResult) -> dict:
                 "tx_power_dbm": node.tx_power_dbm,
                 "antenna_gain_dbi": node.antenna_gain_dbi,
                 "rx_sensitivity_dbm": node.rx_sensitivity_dbm,
+                "elevation_m": result.elevations.get(node.id, node.elevation_m),
+                "antenna_height_m": node.antenna_height_m,
             }
             for node in scenario.nodes
         ],
@@ -43,6 +50,7 @@ def _build_report(scenario: Scenario, result: SimulationResult) -> dict:
                 "path_loss_db": link.path_loss_db,
                 "rx_power_dbm": link.rx_power_dbm,
                 "margin_db": link.margin_db,
+                "terrain_loss_db": link.terrain_loss_db,
                 "connected": link.connected,
             }
             for link in result.links
@@ -57,17 +65,24 @@ def _build_report(scenario: Scenario, result: SimulationResult) -> dict:
 
 def _print_text(scenario: Scenario, result: SimulationResult, source: str | None) -> None:
     connected = sum(1 for link in result.links if link.connected)
+    model_line = TERRAIN_MODEL_LINE if result.model["terrain_modeled"] else MODEL_LINE
     lines = [
         f"Scenario: {len(scenario.nodes)} nodes, "
         f"{scenario.radio.frequency_mhz:.1f} MHz, hop limit {scenario.hop_limit}",
-        MODEL_LINE,
+        model_line,
         f"Links ({len(result.links)} directed, {connected} connected):",
     ]
     for link in result.links:
         status = "connected" if link.connected else "below sensitivity"
+        terrain = (
+            f", terrain +{link.terrain_loss_db:.1f} dB"
+            if link.terrain_loss_db > 0.0
+            else ""
+        )
         lines.append(
             f"  {link.tx} -> {link.rx}: {link.distance_m / 1000.0:.1f} km, "
-            f"FSPL {link.path_loss_db:.1f} dB, rx {link.rx_power_dbm:.1f} dBm, "
+            f"FSPL {link.path_loss_db - link.terrain_loss_db:.1f} dB{terrain}, "
+            f"rx {link.rx_power_dbm:.1f} dBm, "
             f"margin {link.margin_db:.1f} dB [{status}]"
         )
 
@@ -107,6 +122,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="write a self-contained interactive HTML report",
     )
     parser.add_argument("--source", metavar="NODE_ID", help="show reachability from a node")
+    parser.add_argument(
+        "--terrain",
+        action="store_true",
+        help="use SRTM elevation data (OpenTopoData) for terrain loss",
+    )
     args = parser.parse_args(argv)
 
     if args.json and args.source is not None:
@@ -125,7 +145,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: unknown source node {args.source!r}", file=sys.stderr)
         return 2
 
-    result = simulate(scenario)
+    try:
+        result = simulate(
+            scenario, terrain=OpenTopoDataProvider() if args.terrain else None
+        )
+    except TerrainError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
     if args.html is not None:
         try:

@@ -4,17 +4,25 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .geo import haversine_m
 from .models import Link, Node, Scenario
 from .propagation import fspl_db
+from .terrain import ElevationProvider, resolve_node_elevations, terrain_profile
 
 MODEL_INFO = {
     "propagation": "free_space",
     "terrain_modeled": False,
     "traffic_modeled": False,
     "note": "Optimistic upper bound; not a delivery guarantee.",
+}
+
+TERRAIN_MODEL_INFO = {
+    "propagation": "free_space+knife_edge",
+    "terrain_modeled": True,
+    "traffic_modeled": False,
+    "note": "SRTM-sampled terrain with knife-edge diffraction; optimistic upper bound.",
 }
 
 
@@ -25,21 +33,50 @@ class SimulationResult:
     links: tuple[Link, ...]
     clusters: tuple[tuple[str, ...], ...]
     reachability: dict[str, dict[str, int]]
+    elevations: dict[str, float] = field(default_factory=dict)
+    model: dict[str, object] = field(default_factory=lambda: dict(MODEL_INFO))
 
 
-def compute_links(nodes: Sequence[Node], frequency_mhz: float) -> tuple[Link, ...]:
+def compute_links(
+    nodes: Sequence[Node],
+    frequency_mhz: float,
+    terrain: ElevationProvider | None = None,
+    elevations: dict[str, float] | None = None,
+) -> tuple[Link, ...]:
     """Compute one directed link for every ordered pair of distinct nodes.
 
-    Asymmetry comes only from differing transmit power, antenna gain, or
-    receiver sensitivity of the two endpoints.
+    With a terrain provider, each unordered pair is sampled once and the same
+    diffraction loss applies to both directions. Asymmetry comes only from
+    differing transmit power, antenna gain, receiver sensitivity, or antenna
+    height of the two endpoints.
     """
+    if terrain is not None and elevations is None:
+        elevations = resolve_node_elevations(nodes, terrain)
+
+    pair_loss: dict[tuple[str, str], float] = {}
+    if terrain is not None and elevations is not None:
+        for index, first in enumerate(nodes):
+            for second in nodes[index + 1 :]:
+                profile = terrain_profile(
+                    first.lat,
+                    first.lon,
+                    second.lat,
+                    second.lon,
+                    frequency_mhz,
+                    terrain,
+                    elevations[first.id] + first.antenna_height_m,
+                    elevations[second.id] + second.antenna_height_m,
+                )
+                pair_loss[tuple(sorted((first.id, second.id)))] = profile.loss_db
+
     links: list[Link] = []
     for tx in nodes:
         for rx in nodes:
             if tx.id == rx.id:
                 continue
             distance_m = haversine_m(tx.lat, tx.lon, rx.lat, rx.lon)
-            path_loss_db = fspl_db(distance_m, frequency_mhz)
+            terrain_loss_db = pair_loss.get(tuple(sorted((tx.id, rx.id))), 0.0)
+            path_loss_db = fspl_db(distance_m, frequency_mhz) + terrain_loss_db
             rx_power_dbm = (
                 tx.tx_power_dbm
                 + tx.antenna_gain_dbi
@@ -55,6 +92,7 @@ def compute_links(nodes: Sequence[Node], frequency_mhz: float) -> tuple[Link, ..
                     path_loss_db=path_loss_db,
                     rx_power_dbm=rx_power_dbm,
                     margin_db=margin_db,
+                    terrain_loss_db=terrain_loss_db,
                 )
             )
     links.sort(key=lambda link: (link.tx, link.rx))
@@ -142,10 +180,25 @@ def mutual_clusters(
     return tuple(clusters)
 
 
-def simulate(scenario: Scenario) -> SimulationResult:
-    """Run the full slice: links, clusters, and reachability per source."""
+def simulate(
+    scenario: Scenario, terrain: ElevationProvider | None = None
+) -> SimulationResult:
+    """Run the full slice: links, clusters, and reachability per source.
+
+    Without a terrain provider the model stays free-space only.
+    """
     node_ids = [node.id for node in scenario.nodes]
-    links = compute_links(scenario.nodes, scenario.radio.frequency_mhz)
+    elevations = (
+        resolve_node_elevations(scenario.nodes, terrain)
+        if terrain is not None
+        else {}
+    )
+    links = compute_links(
+        scenario.nodes,
+        scenario.radio.frequency_mhz,
+        terrain=terrain,
+        elevations=elevations if terrain is not None else None,
+    )
     reachability = {
         node_id: reachable_within(
             links, node_id, scenario.hop_limit, node_ids=node_ids
@@ -153,4 +206,10 @@ def simulate(scenario: Scenario) -> SimulationResult:
         for node_id in node_ids
     }
     clusters = mutual_clusters(node_ids, links)
-    return SimulationResult(links=links, clusters=clusters, reachability=reachability)
+    return SimulationResult(
+        links=links,
+        clusters=clusters,
+        reachability=reachability,
+        elevations=dict(elevations),
+        model=dict(TERRAIN_MODEL_INFO if terrain is not None else MODEL_INFO),
+    )

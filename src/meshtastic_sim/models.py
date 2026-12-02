@@ -22,6 +22,8 @@ class Node:
     tx_power_dbm: float
     antenna_gain_dbi: float
     rx_sensitivity_dbm: float = -137.0
+    elevation_m: float | None = None
+    antenna_height_m: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +49,7 @@ class Link:
     path_loss_db: float
     rx_power_dbm: float
     margin_db: float
+    terrain_loss_db: float = 0.0
 
     @property
     def connected(self) -> bool:
