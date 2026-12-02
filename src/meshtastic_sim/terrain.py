@@ -1,9 +1,9 @@
 """Terrain elevation lookup and terrain-aware path loss.
 
-Elevations come from an :class:`ElevationProvider`; the default implementation
-uses the public OpenTopoData SRTM API and caches results on disk. Path loss
-adds a knife-edge diffraction estimate over the sampled terrain profile,
-including Earth curvature (4/3 Earth radius).
+Elevations come from an :class:`ElevationProvider`. The default web/CLI path
+uses cached 1-arcsecond SRTM tiles; an OpenTopoData client is available as a
+fallback. Path loss adds Bullington multiple-edge diffraction over the sampled
+terrain profile, including Earth curvature (4/3 Earth radius).
 """
 
 from __future__ import annotations
@@ -183,6 +183,7 @@ class TerrainSample:
     line_height_m: float
     clearance_m: float
     fresnel_v: float | None
+    fresnel_radius_m: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +196,7 @@ class TerrainProfile:
     max_v: float | None
     obstructed: bool
     obstruction_index: int | None
+    single_edge_loss_db: float = 0.0
 
 
 def knife_edge_loss_db(v: float) -> float:
@@ -220,11 +222,13 @@ def analyze_terrain(
     *,
     earth_radius_factor: float = EARTH_RADIUS_FACTOR,
 ) -> TerrainProfile:
-    """Compute a terrain profile and knife-edge diffraction loss.
+    """Compute a terrain profile and multiple-edge diffraction loss.
 
     ``start_height_m`` and ``end_height_m`` are absolute antenna elevations.
-    Terrain elevation is raised by the Earth-curvature bulge, and the largest
-    Fresnel parameter along the path determines the diffraction loss.
+    Terrain elevation is raised by the Earth-curvature bulge. A single-edge
+    Fresnel parameter is computed for every sample, and a Bullington
+    equivalent edge combines the two dominant obstacles; the larger of the
+    single-edge and equivalent-edge losses is used.
     """
     if len(points) != len(elevations):
         raise ValueError("points and elevations must have the same length")
@@ -255,12 +259,14 @@ def analyze_terrain(
         clearance = line - effective
 
         fresnel_v: float | None = None
+        fresnel_radius = 0.0
         if 0 < index < len(points) - 1 and total > 0:
             d1 = distance
             d2 = total - distance
             if d1 > 0 and d2 > 0:
                 factor = math.sqrt(2.0 / wavelength * (1.0 / d1 + 1.0 / d2))
                 fresnel_v = -clearance * factor
+                fresnel_radius = math.sqrt(wavelength * d1 * d2 / total)
                 if max_v is None or fresnel_v > max_v:
                     max_v = fresnel_v
                     obstruction_index = index
@@ -275,10 +281,17 @@ def analyze_terrain(
                 line_height_m=line,
                 clearance_m=clearance,
                 fresnel_v=fresnel_v,
+                fresnel_radius_m=fresnel_radius,
             )
         )
 
-    loss = knife_edge_loss_db(max_v) if max_v is not None else 0.0
+    single_edge_loss = knife_edge_loss_db(max_v) if max_v is not None else 0.0
+    if max_v is None or max_v <= -0.78:
+        loss = 0.0
+    else:
+        loss = max(
+            single_edge_loss, _bullington_loss(samples, total, wavelength)
+        )
     return TerrainProfile(
         distance_m=total,
         samples=tuple(samples),
@@ -286,7 +299,59 @@ def analyze_terrain(
         max_v=max_v,
         obstructed=max_v is not None and max_v > 0.0,
         obstruction_index=obstruction_index,
+        single_edge_loss_db=single_edge_loss,
     )
+
+
+def _bullington_loss(
+    samples: Sequence[TerrainSample], total: float, wavelength: float
+) -> float:
+    """Bullington equivalent-edge loss from the two dominant obstacles.
+
+    The obstacle with the steepest angle from each terminal defines a ray; the
+    intersection of both rays yields an equivalent knife edge. The method is
+    stable for smooth Earth-curvature profiles where recursive Deygout
+    over-counts edges.
+    """
+    interior = [
+        sample
+        for sample in samples[1:-1]
+        if sample.distance_m > 0 and total - sample.distance_m > 0
+    ]
+    if not interior:
+        return 0.0
+
+    start = samples[0].line_height_m
+    end = samples[-1].line_height_m
+
+    def angle_from_start(sample: TerrainSample) -> float:
+        return (sample.effective_elevation_m - start) / sample.distance_m
+
+    def angle_from_end(sample: TerrainSample) -> float:
+        return (sample.effective_elevation_m - end) / (total - sample.distance_m)
+
+    left = max(interior, key=angle_from_start)
+    right = max(interior, key=angle_from_end)
+    if left is right:
+        return knife_edge_loss_db(
+            left.fresnel_v if left.fresnel_v is not None else -1.0
+        )
+
+    slope_left = (left.effective_elevation_m - start) / left.distance_m
+    slope_right = -(right.effective_elevation_m - end) / (total - right.distance_m)
+    denominator = slope_left - slope_right
+    if abs(denominator) < 1e-12:
+        return 0.0
+
+    distance = (end - slope_right * total - start) / denominator
+    if not 0 < distance < total:
+        return 0.0
+
+    equivalent_height = start + slope_left * distance
+    direct_line = start + (end - start) * (distance / total)
+    factor = math.sqrt(2.0 / wavelength * (1.0 / distance + 1.0 / (total - distance)))
+    v = -(direct_line - equivalent_height) * factor
+    return knife_edge_loss_db(v)
 
 
 def terrain_profile(

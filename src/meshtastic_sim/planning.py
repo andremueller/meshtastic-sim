@@ -142,15 +142,25 @@ def plan_relays(
 
     infinity = float("inf")
     best = [infinity] * count
+    quality = [-infinity] * count
     parent: list[int | None] = [None] * count
     best[0] = 0
+    quality[0] = infinity
     for first in range(count):
         if best[first] == infinity:
             continue
         for second in range(first + 1, count):
             _, _, margin = evaluate(first, second)
-            if margin >= 0.0 and best[first] + 1 < best[second]:
-                best[second] = best[first] + 1
+            if margin < 0.0:
+                continue
+            edges = best[first] + 1
+            worst_margin = min(quality[first], margin)
+            if edges < best[second] or (
+                edges == best[second]
+                and worst_margin > quality[second] + 1e-9
+            ):
+                best[second] = edges
+                quality[second] = worst_margin
                 parent[second] = first
 
     if best[last] == infinity:

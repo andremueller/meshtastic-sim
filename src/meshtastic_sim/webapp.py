@@ -16,6 +16,7 @@ from .models import Node, Scenario
 from .planning import plan_relays
 from .scenario import ScenarioError, parse_scenario
 from .simulation import simulate
+from .srtm import SrtmTileProvider
 from .terrain import (
     DEFAULT_DATASET,
     ElevationProvider,
@@ -164,6 +165,7 @@ def plan_payload(payload: dict, provider: ElevationProvider) -> dict:
                 "elevation_m": sample.elevation_m,
                 "line_height_m": sample.line_height_m,
                 "clearance_m": sample.clearance_m,
+                "fresnel_radius_m": sample.fresnel_radius_m,
             }
             for sample in plan.corridor
         ],
@@ -286,7 +288,7 @@ def make_server(
     return MapServer(
         (host, port),
         MapRequestHandler,
-        provider or OpenTopoDataProvider(),
+        provider or SrtmTileProvider(),
         geocoder or NominatimGeocoder(),
     )
 
@@ -298,14 +300,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--elevation-source",
+        choices=("srtm", "api"),
+        default="srtm",
+        help="local SRTM tiles (default) or the OpenTopoData API",
+    )
     parser.add_argument("--dataset", default=DEFAULT_DATASET)
     args = parser.parse_args(argv)
 
-    provider = OpenTopoDataProvider(dataset=args.dataset)
+    if args.elevation_source == "srtm":
+        provider: ElevationProvider = SrtmTileProvider()
+        source = f"local SRTM tiles ({provider.cache_dir})"
+    else:
+        provider = OpenTopoDataProvider(dataset=args.dataset)
+        source = f"OpenTopoData {args.dataset}"
     server = make_server(args.host, args.port, provider)
     print(
-        f"meshtastic-sim map: http://{args.host}:{args.port}/ "
-        f"(elevation: {args.dataset}, cached in {provider.cache_path})",
+        f"meshtastic-sim map: http://{args.host}:{args.port}/ (elevation: {source})",
         flush=True,
     )
     try:

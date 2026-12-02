@@ -11,6 +11,7 @@ from pathlib import Path
 from .models import Scenario
 from .scenario import ScenarioError, load_scenario
 from .simulation import SimulationResult, simulate
+from .srtm import SrtmTileProvider
 from .terrain import OpenTopoDataProvider, TerrainError
 from .visualize import render_html
 
@@ -19,8 +20,9 @@ MODEL_LINE = (
     "obstruction, fading, and traffic are not modeled."
 )
 TERRAIN_MODEL_LINE = (
-    "Model: free-space path loss plus knife-edge terrain diffraction "
-    "(SRTM-sampled, 4/3 Earth); traffic, fading, and clutter are not modeled."
+    "Model: free-space path loss plus Bullington multiple-edge terrain "
+    "diffraction (SRTM, 4/3 Earth); traffic, fading, and clutter are not "
+    "modeled."
 )
 
 
@@ -125,7 +127,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--terrain",
         action="store_true",
-        help="use SRTM elevation data (OpenTopoData) for terrain loss",
+        help="use SRTM elevation data for terrain loss",
+    )
+    parser.add_argument(
+        "--terrain-source",
+        choices=("srtm", "api"),
+        default="srtm",
+        help="local SRTM tiles (default) or the OpenTopoData API",
     )
     args = parser.parse_args(argv)
 
@@ -145,10 +153,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: unknown source node {args.source!r}", file=sys.stderr)
         return 2
 
-    try:
-        result = simulate(
-            scenario, terrain=OpenTopoDataProvider() if args.terrain else None
+    terrain = None
+    if args.terrain:
+        terrain = (
+            SrtmTileProvider()
+            if args.terrain_source == "srtm"
+            else OpenTopoDataProvider()
         )
+    try:
+        result = simulate(scenario, terrain=terrain)
     except TerrainError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
