@@ -97,7 +97,11 @@
   #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   #map { flex: 1; min-height: 300px; }
   #profile { background: var(--panel); border-top: 1px solid var(--border); padding: 10px 14px 4px; display: none; }
-  #profile svg { width: 100%; height: 150px; display: block; }
+  #profile svg { width: 100%; height: 150px; display: block; cursor: crosshair; }
+  .elevation-readout { position: fixed; z-index: 2000; display: none; pointer-events: none; white-space: nowrap; background: rgba(15, 23, 42, .9); color: #fff; font-size: 12px; padding: 3px 7px; border-radius: 4px; }
+  .profile-point-icon { background: none; border: 0; }
+  .profile-point { display: block; width: 12px; height: 12px; border-radius: 50%; background: #f97316; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(15, 23, 42, .5); }
+  .profile-cursor { stroke: #f97316; stroke-width: 1.5; stroke-dasharray: 3 3; }
   .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; color: var(--muted); font-size: 12px; }
   .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -2px; margin-right: 3px; }
   .node-icon { background: none; border: 0; }
@@ -186,6 +190,7 @@
   <div id="map"></div>
   <div id="profile"><svg id="profile-svg" viewBox="0 0 800 150" preserveAspectRatio="none"></svg></div>
 </main>
+<div id="elevation-readout" class="elevation-readout"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
@@ -203,6 +208,8 @@ const planLayer = L.layerGroup().addTo(map);
 const searchLayer = L.layerGroup().addTo(map);
 const liveLayer = L.layerGroup();
 const markerByNode = new Map();
+const profilePointLayer = L.layerGroup().addTo(map);
+let profileGeometry = null;
 
 const state = {
   nodes: [],
@@ -587,6 +594,152 @@ function drawProfile(plan) {
     <text x="${P}" y="${H - 8}" font-size="10" fill="#64748b">${Math.round(minimum)} m</text>
     <text x="${W - P - 46}" y="${H - 8}" font-size="10" fill="#64748b">${Math.round(maximum)} m</text>`;
   $("profile").style.display = "block";
+  profileGeometry = { plan, total, W, H, P, minimum, maximum, samples };
+  profilePointLayer.clearLayers();
+}
+
+function onProfileClick(event) {
+  const geometry = profileGeometry;
+  if (!geometry || geometry.total <= 0) return;
+  const rect = $("profile-svg").getBoundingClientRect();
+  if (!rect.width) return;
+  const svgX = ((event.clientX - rect.left) / rect.width) * geometry.W;
+  if (svgX < geometry.P || svgX > geometry.W - geometry.P) return;
+  let distance =
+    ((svgX - geometry.P) / (geometry.W - 2 * geometry.P)) * geometry.total;
+  distance = Math.max(0, Math.min(geometry.total, distance));
+
+  let nearest = geometry.samples[0];
+  for (const sample of geometry.samples) {
+    if (
+      Math.abs(sample.distance_m - distance) <
+      Math.abs(nearest.distance_m - distance)
+    ) {
+      nearest = sample;
+    }
+  }
+
+  const marker = L.marker([nearest.lat, nearest.lon], {
+    icon: L.divIcon({
+      className: "profile-point-icon",
+      html: '<span class="profile-point"></span>',
+      iconSize: [0, 0],
+    }),
+  });
+  const label = `${(nearest.distance_m / 1000).toFixed(2)} km from ${escapeHtml(geometry.plan.start)}`;
+  marker.bindTooltip(
+    `Profile point<br>${label}<br>${Math.round(nearest.elevation_m)} m ground`,
+  );
+  marker.bindPopup(
+    `<b>Profile point</b><br>${label}<br>${Math.round(nearest.elevation_m)} m ground` +
+      `<br>${nearest.lat.toFixed(5)}, ${nearest.lon.toFixed(5)}`,
+  );
+  profilePointLayer.clearLayers();
+  marker.addTo(profilePointLayer);
+  renderProfileCursor(nearest.distance_m, nearest.elevation_m);
+}
+
+function renderProfileCursor(distance, elevation) {
+  const geometry = profileGeometry;
+  if (!geometry || geometry.total <= 0) return;
+  const svg = $("profile-svg");
+  const existing = svg.querySelector("#profile-cursor");
+  if (existing) existing.remove();
+  const ns = "http://www.w3.org/2000/svg";
+  const x =
+    geometry.P + (distance / geometry.total) * (geometry.W - 2 * geometry.P);
+  const y =
+    geometry.H -
+    22 -
+    ((elevation - geometry.minimum) / (geometry.maximum - geometry.minimum || 1)) *
+      (geometry.H - 46);
+  const group = document.createElementNS(ns, "g");
+  group.setAttribute("id", "profile-cursor");
+  const line = document.createElementNS(ns, "line");
+  line.setAttribute("x1", x);
+  line.setAttribute("x2", x);
+  line.setAttribute("y1", geometry.H - 22);
+  line.setAttribute("y2", y);
+  line.setAttribute("class", "profile-cursor");
+  const dot = document.createElementNS(ns, "circle");
+  dot.setAttribute("cx", x);
+  dot.setAttribute("cy", y);
+  dot.setAttribute("r", 4);
+  dot.setAttribute("fill", "#f97316");
+  dot.setAttribute("stroke", "#fff");
+  dot.setAttribute("stroke-width", "1.5");
+  group.append(line, dot);
+  svg.appendChild(group);
+}
+
+const elevationReadout = $("elevation-readout");
+const elevationCache = new Map();
+let elevationTimer = null;
+let elevationController = null;
+let elevationSequence = 0;
+let elevationKey = null;
+
+function positionElevationReadout(event) {
+  const x = Math.min(event.clientX + 14, window.innerWidth - 90);
+  const y = Math.min(event.clientY + 14, window.innerHeight - 30);
+  elevationReadout.style.left = `${x}px`;
+  elevationReadout.style.top = `${y}px`;
+  elevationReadout.style.display = "block";
+}
+
+function setElevationText(text) {
+  elevationReadout.textContent = text;
+}
+
+function hideElevationReadout() {
+  elevationReadout.style.display = "none";
+  clearTimeout(elevationTimer);
+  if (elevationController) elevationController.abort();
+}
+
+function fetchElevation(lat, lon, key, originalEvent) {
+  if (elevationController) elevationController.abort();
+  const controller = new AbortController();
+  elevationController = controller;
+  const sequence = ++elevationSequence;
+  fetch(`/api/elevation?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`, {
+    signal: controller.signal,
+  })
+    .then((response) =>
+      response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`)),
+    )
+    .then((data) => {
+      if (sequence !== elevationSequence || key !== elevationKey) return;
+      const value = Number(data.elevation_m);
+      if (!Number.isFinite(value)) return;
+      elevationCache.set(key, value);
+      if (elevationCache.size > 2000) elevationCache.clear();
+      positionElevationReadout(originalEvent);
+      setElevationText(`${Math.round(value)} m ASL`);
+    })
+    .catch((error) => {
+      if (error.name !== "AbortError" && sequence === elevationSequence) {
+        setElevationText("—");
+      }
+    });
+}
+
+function onMapMouseMove(event) {
+  const original = event.originalEvent;
+  if (!original || original.clientX == null) return;
+  const key = `${event.latlng.lat.toFixed(4)},${event.latlng.lng.toFixed(4)}`;
+  elevationKey = key;
+  positionElevationReadout(original);
+  if (elevationCache.has(key)) {
+    setElevationText(`${Math.round(elevationCache.get(key))} m ASL`);
+    return;
+  }
+  setElevationText("…");
+  clearTimeout(elevationTimer);
+  elevationTimer = setTimeout(
+    () => fetchElevation(event.latlng.lat, event.latlng.lng, key, original),
+    140,
+  );
 }
 
 function renderPlanSummary(plan) {
@@ -879,6 +1032,9 @@ map.on("moveend", () => {
   clearTimeout(liveMoveTimer);
   liveMoveTimer = setTimeout(() => refreshLive(false), 800);
 });
+$("profile-svg").addEventListener("click", onProfileClick);
+map.on("mousemove", onMapMouseMove);
+map.on("mouseout", hideElevationReadout);
 $("load-example").addEventListener("click", loadExample);
 $("clear").addEventListener("click", () => {
   state.nodes = [];

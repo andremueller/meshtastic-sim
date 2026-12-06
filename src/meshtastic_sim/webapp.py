@@ -225,6 +225,33 @@ class MapRequestHandler(BaseHTTPRequestHandler):
                 HTTPStatus.OK, {"results": [place.as_dict() for place in places]}
             )
             return
+        if parsed.path == "/api/elevation":
+            params = parse_qs(parsed.query)
+            try:
+                lat = float(params["lat"][0])
+                lon = float(params["lon"][0])
+            except (KeyError, ValueError):
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST, "lat and lon are required"
+                )
+                return
+            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST, "lat or lon out of range"
+                )
+                return
+            try:
+                elevation = self.server.elevation_provider.elevations(  # type: ignore[attr-defined]
+                    [(lat, lon)]
+                )[0]
+            except TerrainError as exc:
+                self._send_error_json(HTTPStatus.BAD_GATEWAY, str(exc))
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                {"lat": lat, "lon": lon, "elevation_m": elevation},
+            )
+            return
         if parsed.path == "/api/live":
             params = parse_qs(parsed.query)
             force = params.get("refresh", ["0"])[0].lower() in ("1", "true")

@@ -229,6 +229,25 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("bounding box", data["error"])
 
+    def test_elevation_lookup(self):
+        status, data = self.json_request("/api/elevation?lat=47.6&lon=9.8")
+
+        self.assertEqual(status, 200)
+        self.assertAlmostEqual(data["lat"], 47.6)
+        self.assertEqual(data["elevation_m"], 0.0)
+
+    def test_elevation_requires_coordinates(self):
+        status, data = self.json_request("/api/elevation?lat=47.6")
+
+        self.assertEqual(status, 400)
+        self.assertIn("lat and lon", data["error"])
+
+    def test_elevation_rejects_out_of_range(self):
+        status, data = self.json_request("/api/elevation?lat=91&lon=9.8")
+
+        self.assertEqual(status, 400)
+        self.assertIn("out of range", data["error"])
+
     def test_invalid_scenario_is_rejected(self):
         status, data = self.json_request(
             "/api/simulate", {"radio": {}, "hop_limit": 3, "nodes": []}
