@@ -51,6 +51,11 @@
   #live-status { font-size: 12px; }
   #live-status.error { color: var(--bad); }
   .live-credit { font-size: 11px; margin: 0 0 10px; }
+  .drop-zone { border: 2px dashed var(--border); border-radius: 8px; padding: 10px; text-align: center; cursor: pointer; margin-bottom: 8px; background: #f8fafc; position: relative; }
+  .drop-zone.dragover { border-color: var(--accent); background: #eef2ff; }
+  .drop-zone strong { display: block; font-size: 13px; }
+  .drop-zone span { color: var(--muted); font-size: 12px; }
+  .drop-zone input { position: absolute; left: 8px; bottom: 8px; width: 1px; height: 1px; opacity: 0; }
   .live-icon { background: none; border: 0; }
   .live-diamond { display: block; width: 11px; height: 11px; background: #7c3aed; transform: rotate(45deg); border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(15, 23, 42, .45); }
   .legend .diamond { display: inline-block; width: 9px; height: 9px; background: #7c3aed; transform: rotate(45deg); margin-right: 5px; }
@@ -76,10 +81,13 @@
   .node-head { display: flex; align-items: center; gap: 8px; }
   .node-head b { min-width: 28px; }
   .node-head span { color: var(--muted); }
+  .node-head .node-name { width: 96px; font-weight: 600; padding: 2px 4px; }
   .node-head button { margin-left: auto; padding: 0 7px; line-height: 20px; }
   .node-head button:hover { color: var(--bad); border-color: var(--bad); }
   .leaflet-popup-content .delete-node { margin-top: 6px; background: #fee2e2; border-color: #fca5a5; color: #991b1b; padding: 3px 9px; border-radius: 5px; cursor: pointer; }
   .leaflet-popup-content .delete-node:hover { background: #fecaca; }
+  .leaflet-popup-content .add-node { margin-top: 6px; background: #dcfce7; border-color: #86efac; color: #166534; padding: 3px 9px; border-radius: 5px; cursor: pointer; }
+  .leaflet-popup-content .add-node:hover { background: #bbf7d0; }
   .node-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-top: 6px; }
   .node-fields label { display: flex; justify-content: space-between; align-items: center; gap: 4px; color: var(--muted); }
   .node-fields input { width: 68px; }
@@ -136,6 +144,7 @@
     <span id="live-status" class="muted"></span>
   </div>
   <p class="live-credit muted">Public nodes from meshtastic.liamcottle.net (MeshMap)</p>
+  <button id="live-add" class="secondary" style="width:100%;margin-bottom:10px" disabled>Add visible live nodes to plan</button>
 
   <div class="row"><label for="freq">Frequency (MHz)</label><input id="freq" type="number" value="868" step="0.1" min="1"></div>
   <div class="row"><label for="hop">Hop limit</label><input id="hop" type="number" value="3" step="1" min="0" max="7"></div>
@@ -148,8 +157,13 @@
     <div class="row"><label for="default-ant">Antenna height (m)</label><input id="default-ant" type="number" value="10" step="1" min="0"></div>
   </fieldset>
 
+  <div id="drop-zone" class="drop-zone" role="button" tabindex="0">
+    <input id="scenario-file" type="file" accept=".json,application/json">
+    <strong>Drop scenario JSON here</strong>
+    <span>or click to choose a file</span>
+  </div>
   <div class="row">
-    <button id="load-example" class="secondary">Load Wangen–Ulm</button>
+    <button id="save-scenario" class="secondary">Save JSON</button>
     <button id="clear" class="secondary">Clear all</button>
   </div>
 
@@ -224,8 +238,11 @@ let nextId = 1;
 let liveTimer = null;
 let liveMoveTimer = null;
 let liveRequest = null;
+let lastLiveNodes = [];
 
 const $ = (id) => document.getElementById(id);
+const MAX_NODES = 40;
+const NODE_ID_PATTERN = /^[A-Za-z0-9_.-]{1,32}$/;
 const num = (id) => Number.parseFloat($(id).value);
 const int = (id) => Number.parseInt($(id).value, 10);
 const nodeById = (id) => state.nodes.find((node) => node.id === id);
@@ -296,7 +313,7 @@ function renderMarkers() {
   for (const node of state.nodes) {
     const icon = L.divIcon({
       className: "node-icon",
-      html: `<span class="node-dot ${dotClass(node)}"></span><span class="node-label">${node.id}</span>`,
+      html: `<span class="node-dot ${dotClass(node)}"></span><span class="node-label">${escapeHtml(node.id)}</span>`,
       iconSize: [0, 0],
     });
     const marker = L.marker([node.lat, node.lon], {
@@ -320,7 +337,7 @@ function renderMarkers() {
       renderResults();
     });
     marker.bindTooltip(
-      `${node.id}<br>${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}` +
+      `${escapeHtml(node.id)}<br>${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}` +
         (node.elevation_m != null ? `<br>${Math.round(node.elevation_m)} m ground` : ""),
     );
     marker.bindPopup(
@@ -370,7 +387,7 @@ function renderLinks() {
       pair
         .map(
           (link) =>
-            `${link.tx} → ${link.rx}: margin ${link.margin_db.toFixed(1)} dB, ` +
+            `${escapeHtml(link.tx)} → ${escapeHtml(link.rx)}: margin ${link.margin_db.toFixed(1)} dB, ` +
             `${(link.distance_m / 1000).toFixed(1)} km` +
             (link.terrain_loss_db > 0
               ? `<br>terrain +${link.terrain_loss_db.toFixed(1)} dB`
@@ -391,8 +408,8 @@ function renderNodeList() {
   container.innerHTML = state.nodes
     .map(
       (node) => `
-      <div class="node-row" data-id="${node.id}">
-        <div class="node-head"><b>${node.id}</b><span class="mono">${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}</span><button data-del="${node.id}" title="Delete node" aria-label="Delete ${node.id}">×</button></div>
+      <div class="node-row" data-id="${escapeHtml(node.id)}">
+        <div class="node-head"><input class="node-name" data-rename="${escapeHtml(node.id)}" value="${escapeHtml(node.id)}" maxlength="32" title="Rename node" aria-label="Rename ${escapeHtml(node.id)}"><span class="mono">${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}</span><button data-del="${escapeHtml(node.id)}" title="Delete node" aria-label="Delete ${escapeHtml(node.id)}">×</button></div>
         <div class="node-fields">
           <label>tx <input data-field="tx_power_dbm" type="number" step="0.5" value="${node.tx_power_dbm}"></label>
           <label>gain <input data-field="antenna_gain_dbi" type="number" step="0.1" value="${node.antenna_gain_dbi}"></label>
@@ -407,9 +424,13 @@ function renderNodeList() {
 
 function refreshSelect(select, keep) {
   const current = keep ?? select.value;
-  select.innerHTML = state.nodes
-    .map((node) => `<option value="${node.id}">${node.id}</option>`)
-    .join("");
+  select.replaceChildren();
+  for (const node of state.nodes) {
+    const option = document.createElement("option");
+    option.value = node.id;
+    option.textContent = node.id;
+    select.appendChild(option);
+  }
   if (state.nodes.some((node) => node.id === current)) select.value = current;
 }
 
@@ -419,36 +440,74 @@ function invalidate() {
   state.reachability = {};
   linkLayer.clearLayers();
   planLayer.clearLayers();
+  profilePointLayer.clearLayers();
+  profileGeometry = null;
   $("profile").style.display = "none";
+  $("profile-svg").innerHTML = "";
   $("results").innerHTML = "";
   setStatus("");
   renderMarkers();
 }
 
-function addNode(latlng) {
-  if (state.nodes.length >= 12) {
-    setStatus("Limit of 12 nodes reached.", true);
-    return;
-  }
+function nextNodeId() {
+  let id;
+  do {
+    id = `n${nextId++}`;
+  } while (state.nodes.some((node) => node.id === id));
+  return id;
+}
+
+function createNode(lat, lon, options = {}) {
   const node = {
-    id: `n${nextId++}`,
-    lat: latlng.lat,
-    lon: latlng.lng,
+    id: nextNodeId(),
+    lat,
+    lon,
     tx_power_dbm: num("default-tx"),
     antenna_gain_dbi: num("default-gain"),
     rx_sensitivity_dbm: num("default-sens"),
     antenna_height_m: num("default-ant"),
     elevation_m: null,
   };
+  if (options.sourceLiveId) node.sourceLiveId = options.sourceLiveId;
+  return node;
+}
+
+function refreshAllSelects() {
+  refreshSelect($("source"), state.source);
+  refreshSelect($("from"));
+  refreshSelect($("to"));
+  if (state.nodes.length > 1 && $("from").value === $("to").value) {
+    const other = state.nodes.find((node) => node.id !== $("from").value);
+    if (other) $("to").value = other.id;
+  }
+}
+
+function addNodeFromPoint(lat, lon, options = {}) {
+  if (state.nodes.length >= MAX_NODES) {
+    setStatus(`Limit of ${MAX_NODES} nodes reached.`, true);
+    return null;
+  }
+  if (
+    options.sourceLiveId &&
+    state.nodes.some((node) => node.sourceLiveId === options.sourceLiveId)
+  ) {
+    setStatus("That live node is already in the plan.", true);
+    return null;
+  }
+  const node = createNode(lat, lon, options);
   state.nodes.push(node);
   searchLayer.clearLayers();
   $("search-results").replaceChildren();
   if (!state.source) state.source = node.id;
   invalidate();
-  refreshSelect($("source"), state.source);
-  refreshSelect($("from"));
-  refreshSelect($("to"));
+  refreshAllSelects();
   renderNodeList();
+  if (options.label) setStatus(`Added ${options.label} to the plan.`);
+  return node;
+}
+
+function addNode(latlng) {
+  addNodeFromPoint(latlng.lat, latlng.lng);
 }
 
 function removeNode(id) {
@@ -456,9 +515,36 @@ function removeNode(id) {
   if (state.source === id) state.source = state.nodes[0]?.id ?? null;
   invalidate();
   renderNodeList();
-  refreshSelect($("source"), state.source);
-  refreshSelect($("from"));
-  refreshSelect($("to"));
+  refreshAllSelects();
+}
+
+function renameNode(oldId, raw) {
+  const newId = raw.trim();
+  if (!NODE_ID_PATTERN.test(newId)) {
+    setStatus("Node name: 1-32 characters, letters, digits, . _ -", true);
+    renderNodeList();
+    revertRenameInput(oldId);
+    return;
+  }
+  if (newId !== oldId && state.nodes.some((node) => node.id === newId)) {
+    setStatus("Node name already used.", true);
+    renderNodeList();
+    revertRenameInput(oldId);
+    return;
+  }
+  if (newId === oldId) return;
+  const node = nodeById(oldId);
+  if (!node) return;
+  node.id = newId;
+  if (state.source === oldId) state.source = newId;
+  invalidate();
+  refreshAllSelects();
+  renderNodeList();
+}
+
+function revertRenameInput(oldId) {
+  const input = document.querySelector(`[data-rename="${CSS.escape(oldId)}"]`);
+  if (input) input.value = oldId;
 }
 
 function renderResults() {
@@ -478,15 +564,15 @@ function renderResults() {
     ? destinations
         .map(
           ([id, relays]) =>
-            `<li><span>${id}</span><span>${relays === 0 ? "direct" : `${relays} relay(s)`}</span></li>`,
+            `<li><span>${escapeHtml(id)}</span><span>${relays === 0 ? "direct" : `${relays} relay(s)`}</span></li>`,
         )
         .join("")
     : '<li><span class="muted">no other node reachable</span></li>';
   const clusters = state.clusters
-    .map((cluster) => `<li class="mono">[${cluster.join(", ")}]</li>`)
+    .map((cluster) => `<li class="mono">[${cluster.map(escapeHtml).join(", ")}]</li>`)
     .join("");
   $("results").innerHTML = `
-    <h3>Reachable from ${state.source}</h3>
+    <h3>Reachable from ${escapeHtml(state.source)}</h3>
     <p class="muted">Direct reach: ${(directMax / 1000).toFixed(1)} km · hop limit ${int("hop")}</p>
     <ul>${rows}</ul>
     <h3>Mutual-link clusters (${state.clusters.length})</h3>
@@ -632,7 +718,8 @@ function onProfileClick(event) {
   );
   marker.bindPopup(
     `<b>Profile point</b><br>${label}<br>${Math.round(nearest.elevation_m)} m ground` +
-      `<br>${nearest.lat.toFixed(5)}, ${nearest.lon.toFixed(5)}`,
+      `<br>${nearest.lat.toFixed(5)}, ${nearest.lon.toFixed(5)}` +
+      `<br><button type="button" class="add-node" data-lat="${nearest.lat}" data-lon="${nearest.lon}" data-label="profile point">Add to plan</button>`,
   );
   profilePointLayer.clearLayers();
   marker.addTo(profilePointLayer);
@@ -754,13 +841,13 @@ function renderPlanSummary(plan) {
   const hops = plan.hops
     .map(
       (hop) =>
-        `<li><span>${hop.tx} → ${hop.rx}</span><span>${(hop.distance_m / 1000).toFixed(1)} km · ${hop.margin_db.toFixed(1)} dB</span></li>`,
+        `<li><span>${escapeHtml(hop.tx)} → ${escapeHtml(hop.rx)}</span><span>${(hop.distance_m / 1000).toFixed(1)} km · ${hop.margin_db.toFixed(1)} dB</span></li>`,
     )
     .join("");
   $("results").innerHTML = `
-    <h3>Relay plan: ${plan.start} → ${plan.end}</h3>
+    <h3>Relay plan: ${escapeHtml(plan.start)} → ${escapeHtml(plan.end)}</h3>
     <p><b>${modules}</b> ${fit ? `· ${fit}` : ""}</p>
-    <p class="muted">Span ${(plan.distance_m / 1000).toFixed(1)} km · direct margin ${plan.direct_margin_db.toFixed(1)} dB · ${plan.reason}</p>
+    <p class="muted">Span ${(plan.distance_m / 1000).toFixed(1)} km · direct margin ${plan.direct_margin_db.toFixed(1)} dB · ${escapeHtml(plan.reason)}</p>
     <ul>${hops}</ul>`;
 }
 
@@ -870,6 +957,10 @@ function focusPlace(place) {
     fill: false,
   })
     .bindTooltip(place.name)
+    .bindPopup(
+      `<b>${escapeHtml(place.name)}</b>` +
+        `<br><button type="button" class="add-node" data-lat="${place.lat}" data-lon="${place.lon}" data-label="${escapeHtml(place.name)}">Add to plan</button>`,
+    )
     .addTo(searchLayer);
   $("search-results").replaceChildren();
 }
@@ -946,47 +1037,200 @@ function renderLive(data) {
         (node.altitude_m != null ? `<br>${Math.round(node.altitude_m)} m` : "") +
         (node.last_heard
           ? `<br>heard: ${new Date(node.last_heard).toLocaleString()}`
-          : ""),
+          : "") +
+        `<br><button type="button" class="add-node" data-lat="${node.lat}" data-lon="${node.lon}" data-label="${escapeHtml(node.name)}" data-live-id="${escapeHtml(node.id)}">Add to plan</button>`,
     );
     marker.addTo(liveLayer);
   }
+  lastLiveNodes = data.nodes;
+  $("live-add").disabled = data.nodes.length === 0;
   if ($("live-toggle").checked && !map.hasLayer(liveLayer)) {
     liveLayer.addTo(map);
   }
 }
 
-function loadExample() {
-  state.nodes = [];
-  nextId = 1;
-  const examples = [
-    ["wangen", 47.6858, 9.8342],
-    ["relay-mid", 48.0435, 9.9109],
-    ["ulm", 48.4011, 9.9876],
-  ];
-  for (const [id, lat, lon] of examples) {
-    state.nodes.push({
-      id,
-      lat,
-      lon,
-      tx_power_dbm: num("default-tx"),
-      antenna_gain_dbi: num("default-gain"),
-      rx_sensitivity_dbm: num("default-sens"),
-      antenna_height_m: num("default-ant"),
-      elevation_m: null,
-    });
-  }
-  state.source = "wangen";
+function appendNodes(nodes) {
+  if (!nodes.length) return;
+  state.nodes.push(...nodes);
+  if (!state.source) state.source = state.nodes[0].id;
   invalidate();
-  refreshSelect($("source"), "wangen");
-  refreshSelect($("from"), "wangen");
-  refreshSelect($("to"), "ulm");
+  refreshAllSelects();
   renderNodeList();
-  map.fitBounds(
-    L.latLngBounds(state.nodes.map((node) => [node.lat, node.lon])).pad(0.25),
+}
+
+function addVisibleLiveNodes() {
+  let added = 0;
+  let skipped = 0;
+  const batch = [];
+  for (const live of lastLiveNodes) {
+    if (state.nodes.length + batch.length >= MAX_NODES) break;
+    if (state.nodes.some((node) => node.sourceLiveId === live.id)) {
+      skipped += 1;
+      continue;
+    }
+    batch.push(createNode(live.lat, live.lon, { sourceLiveId: live.id }));
+    added += 1;
+  }
+  appendNodes(batch);
+  setLiveStatus(
+    `Added ${added} live node(s)${skipped ? `, ${skipped} already in plan` : ""}.`,
   );
 }
 
+function scenarioPayload() {
+  return {
+    radio: { frequency_mhz: num("freq") },
+    hop_limit: int("hop"),
+    nodes: state.nodes.map(stripNode),
+  };
+}
+
+function saveScenario() {
+  if (!state.nodes.length) {
+    setStatus("No nodes to save.", true);
+    return;
+  }
+  const payload = scenarioPayload();
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "meshtastic-scenario.json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setStatus(`Saved ${payload.nodes.length} node(s) as JSON.`);
+}
+
+function importScenarioText(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error("Invalid JSON file.");
+  }
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !Array.isArray(data.nodes) ||
+    !data.nodes.length
+  ) {
+    throw new Error("Scenario needs a non-empty nodes array.");
+  }
+  if (data.nodes.length > MAX_NODES) {
+    throw new Error(`At most ${MAX_NODES} nodes are supported.`);
+  }
+  const frequency = Number(data.radio && data.radio.frequency_mhz);
+  if (!Number.isFinite(frequency) || frequency <= 0) {
+    throw new Error("radio.frequency_mhz is invalid.");
+  }
+  const hop = data.hop_limit;
+  if (!Number.isInteger(hop) || hop < 0 || hop > 7) {
+    throw new Error("hop_limit must be an integer from 0 to 7.");
+  }
+
+  const ids = new Set();
+  const nodes = data.nodes.map((raw, index) => {
+    if (!raw || typeof raw !== "object") {
+      throw new Error(`nodes[${index}] is invalid.`);
+    }
+    const id = String(raw.id ?? "").trim();
+    if (!NODE_ID_PATTERN.test(id)) {
+      throw new Error(`nodes[${index}].id is invalid.`);
+    }
+    if (ids.has(id)) throw new Error(`Duplicate node id ${id}.`);
+    ids.add(id);
+    const lat = Number(raw.lat);
+    const lon = Number(raw.lon);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+      throw new Error(`nodes[${index}].lat is invalid.`);
+    }
+    if (!Number.isFinite(lon) || lon < -180 || lon > 180) {
+      throw new Error(`nodes[${index}].lon is invalid.`);
+    }
+    const elevation = raw.elevation_m == null ? null : Number(raw.elevation_m);
+    if (elevation != null && !Number.isFinite(elevation)) {
+      throw new Error(`nodes[${index}].elevation_m is invalid.`);
+    }
+    const numberOr = (value, fallback) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? number : fallback;
+    };
+    return {
+      id,
+      lat,
+      lon,
+      tx_power_dbm: numberOr(raw.tx_power_dbm, num("default-tx")),
+      antenna_gain_dbi: numberOr(raw.antenna_gain_dbi, num("default-gain")),
+      rx_sensitivity_dbm: numberOr(raw.rx_sensitivity_dbm, num("default-sens")),
+      antenna_height_m: numberOr(raw.antenna_height_m, num("default-ant")),
+      elevation_m: elevation,
+    };
+  });
+
+  state.nodes = nodes;
+  state.source = nodes[0].id;
+  nextId = 1;
+  while (state.nodes.some((node) => node.id === `n${nextId}`)) nextId += 1;
+  $("freq").value = frequency;
+  $("hop").value = hop;
+  invalidate();
+  refreshAllSelects();
+  renderNodeList();
+  map.fitBounds(
+    L.latLngBounds(nodes.map((node) => [node.lat, node.lon])).pad(0.25),
+  );
+  setStatus(`Loaded ${nodes.length} node(s) from JSON.`);
+}
+
+async function handleScenarioFile(file) {
+  if (!file) return;
+  try {
+    importScenarioText(await file.text());
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+function setupScenarioDrop() {
+  const zone = $("drop-zone");
+  const input = $("scenario-file");
+  zone.addEventListener("click", () => input.click());
+  zone.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      input.click();
+    }
+  });
+  input.addEventListener("change", () => {
+    handleScenarioFile(input.files[0]);
+    input.value = "";
+  });
+  for (const name of ["dragenter", "dragover"]) {
+    zone.addEventListener(name, (event) => {
+      event.preventDefault();
+      zone.classList.add("dragover");
+    });
+  }
+  for (const name of ["dragleave", "drop"]) {
+    zone.addEventListener(name, (event) => {
+      event.preventDefault();
+      zone.classList.remove("dragover");
+    });
+  }
+  zone.addEventListener("drop", (event) => {
+    handleScenarioFile(event.dataTransfer.files[0]);
+  });
+}
+
 $("nodes").addEventListener("change", (event) => {
+  if (event.target.matches("[data-rename]")) {
+    renameNode(event.target.dataset.rename, event.target.value);
+    return;
+  }
   const row = event.target.closest(".node-row");
   const field = event.target.dataset.field;
   if (!row || !field) return;
@@ -1007,6 +1251,7 @@ $("source").addEventListener("change", () => {
 });
 $("analyze").addEventListener("click", analyze);
 $("plan").addEventListener("click", planRoute);
+$("live-add").addEventListener("click", addVisibleLiveNodes);
 $("search-btn").addEventListener("click", searchPlace);
 $("search").addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
@@ -1022,6 +1267,8 @@ $("live-toggle").addEventListener("change", () => {
   } else {
     map.removeLayer(liveLayer);
     liveLayer.clearLayers();
+    lastLiveNodes = [];
+    $("live-add").disabled = true;
     if (liveTimer) clearInterval(liveTimer);
     liveTimer = null;
     setLiveStatus("");
@@ -1035,7 +1282,20 @@ map.on("moveend", () => {
 $("profile-svg").addEventListener("click", onProfileClick);
 map.on("mousemove", onMapMouseMove);
 map.on("mouseout", hideElevationReadout);
-$("load-example").addEventListener("click", loadExample);
+$("save-scenario").addEventListener("click", saveScenario);
+setupScenarioDrop();
+document.addEventListener("click", (event) => {
+  const button = event.target.closest(".add-node");
+  if (!button) return;
+  event.preventDefault();
+  map.closePopup();
+  const lat = Number(button.dataset.lat);
+  const lon = Number(button.dataset.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  const options = { label: button.dataset.label || "point" };
+  if (button.dataset.liveId) options.sourceLiveId = button.dataset.liveId;
+  addNodeFromPoint(lat, lon, options);
+});
 $("clear").addEventListener("click", () => {
   state.nodes = [];
   state.source = null;
@@ -1046,7 +1306,12 @@ $("clear").addEventListener("click", () => {
   nodeLayer.clearLayers();
   linkLayer.clearLayers();
   planLayer.clearLayers();
+  profilePointLayer.clearLayers();
+  searchLayer.clearLayers();
+  $("search-results").replaceChildren();
+  profileGeometry = null;
   $("profile").style.display = "none";
+  $("profile-svg").innerHTML = "";
   $("results").innerHTML = "";
   setStatus("");
   renderNodeList();

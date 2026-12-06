@@ -127,6 +127,8 @@ Open `http://127.0.0.1:8765/`. The map defaults to local SRTM tiles (`--elevatio
 
 The **Live LoRa nodes** checkbox adds public Meshtastic nodes from the MeshMap API (`https://meshtastic.liamcottle.net`, configurable with `--live-url`) as purple diamonds, separate from simulated circular nodes. Only nodes heard within `--live-max-age-hours` (default 168) and inside the current map view are fetched; the snapshot is cached for `--live-refresh-seconds` (default 300). These are third-party public positions, not your own hardware; no device or MQTT credentials are required.
 
+Planned nodes can be renamed inline, exported with **Save JSON**, and loaded again by dropping a scenario file onto the drop zone or choosing it. Live nodes, search results, and the orange profile point each have **Add to plan**; the live layer also offers **Add visible live nodes to plan**. Saved files use the same schema as the CLI scenarios (`radio`, `hop_limit`, `nodes`).
+
 ## Proposed implementation
 
 Use a shared Python simulation core with three separate consumers:
