@@ -125,6 +125,8 @@ PYTHONPATH=src python3 -m meshtastic_sim.webapp --host 127.0.0.1 --port 8765
 
 Open `http://127.0.0.1:8765/`. The map defaults to local SRTM tiles (`--elevation-source api` switches to OpenTopoData). Map tiles come from OpenStreetMap and the page loads Leaflet from unpkg, so the browser needs network access; relay planning requires the elevation source. Bind to localhost unless you deliberately expose the map.
 
+The **Live LoRa nodes** checkbox adds public Meshtastic nodes from the MeshMap API (`https://meshtastic.liamcottle.net`, configurable with `--live-url`) as purple diamonds, separate from simulated circular nodes. Only nodes heard within `--live-max-age-hours` (default 168) and inside the current map view are fetched; the snapshot is cached for `--live-refresh-seconds` (default 300). These are third-party public positions, not your own hardware; no device or MQTT credentials are required.
+
 ## Proposed implementation
 
 Use a shared Python simulation core with three separate consumers:

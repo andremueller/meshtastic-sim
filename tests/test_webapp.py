@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 
 from meshtastic_sim.geocode import GeocodeError, Place
+from meshtastic_sim.live import LiveNode
 from meshtastic_sim.terrain import CallableElevationProvider
 from meshtastic_sim.webapp import make_server
 
@@ -45,12 +46,57 @@ class FakeGeocoder:
         return self.results
 
 
+class FakeLiveFeed:
+    def __init__(self):
+        self.calls = []
+        self.nodes = [
+            LiveNode(
+                id="!live1",
+                name="Live Node",
+                short_name="LIVE",
+                lat=47.7,
+                lon=9.8,
+                altitude_m=600.0,
+                role="CLIENT",
+                hardware="HELTEC_V3",
+                last_heard="2026-12-06T11:00:00Z",
+                position_updated_at="2026-12-06T11:00:00Z",
+            ),
+            LiveNode(
+                id="!live2",
+                name="Far Node",
+                short_name=None,
+                lat=10.0,
+                lon=10.0,
+                altitude_m=None,
+                role=None,
+                hardware=None,
+                last_heard="2026-12-06T11:00:00Z",
+                position_updated_at=None,
+            ),
+        ]
+
+    def snapshot(self, force=False):
+        self.calls.append(force)
+        return list(self.nodes), {
+            "source": "test feed",
+            "url": "http://example.test/nodes",
+            "fetched_at": "2026-12-06T11:00:00+00:00",
+            "count": len(self.nodes),
+            "max_age_hours": 24.0,
+            "error": None,
+        }
+
+
 class WebAppTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         provider = CallableElevationProvider(lambda lat, lon: 0.0)
         cls.geocoder = FakeGeocoder()
-        cls.server = make_server("127.0.0.1", 0, provider, cls.geocoder)
+        cls.live_feed = FakeLiveFeed()
+        cls.server = make_server(
+            "127.0.0.1", 0, provider, cls.geocoder, cls.live_feed
+        )
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
@@ -160,6 +206,28 @@ class WebAppTests(unittest.TestCase):
 
         self.assertEqual(status, 502)
         self.assertIn("upstream down", data["error"])
+
+    def test_live_nodes_filtered_by_bounds(self):
+        status, data = self.json_request(
+            "/api/live?south=47.0&west=9.0&north=48.0&east=10.0"
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(data["returned"], 1)
+        self.assertEqual(data["nodes"][0]["id"], "!live1")
+        self.assertEqual(data["count"], 2)
+
+    def test_live_refresh_flag(self):
+        self.json_request("/api/live?refresh=1")
+        self.assertTrue(self.live_feed.calls[-1])
+
+    def test_live_invalid_bounds(self):
+        status, data = self.json_request(
+            "/api/live?south=50&west=9&north=40&east=10"
+        )
+
+        self.assertEqual(status, 400)
+        self.assertIn("bounding box", data["error"])
 
     def test_invalid_scenario_is_rejected(self):
         status, data = self.json_request(

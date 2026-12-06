@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .geo import haversine_m
 from .geocode import GeocodeError, NominatimGeocoder
+from .live import DEFAULT_URL as DEFAULT_LIVE_URL, PublicNodeFeed
 from .models import Node, Scenario
 from .planning import plan_relays
 from .scenario import ScenarioError, parse_scenario
@@ -224,6 +225,46 @@ class MapRequestHandler(BaseHTTPRequestHandler):
                 HTTPStatus.OK, {"results": [place.as_dict() for place in places]}
             )
             return
+        if parsed.path == "/api/live":
+            params = parse_qs(parsed.query)
+            force = params.get("refresh", ["0"])[0].lower() in ("1", "true")
+            bounds = None
+            if all(key in params for key in ("south", "west", "north", "east")):
+                try:
+                    south, west, north, east = (
+                        float(params[key][0]) for key in ("south", "west", "north", "east")
+                    )
+                except ValueError:
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST, "invalid bounding box"
+                    )
+                    return
+                if not (south <= north and west <= east):
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST, "invalid bounding box"
+                    )
+                    return
+                bounds = (south, west, north, east)
+
+            nodes, metadata = self.server.live_feed.snapshot(force=force)  # type: ignore[attr-defined]
+            if bounds is not None:
+                south, west, north, east = bounds
+                nodes = [
+                    node
+                    for node in nodes
+                    if south <= node.lat <= north and west <= node.lon <= east
+                ]
+            limit = 2000
+            nodes = nodes[:limit]
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    **metadata,
+                    "returned": len(nodes),
+                    "nodes": [node.as_dict() for node in nodes],
+                },
+            )
+            return
         self._send_error_json(HTTPStatus.NOT_FOUND, "not found")
 
     def do_POST(self) -> None:
@@ -272,10 +313,12 @@ class MapServer(ThreadingHTTPServer):
         handler,
         provider: ElevationProvider,
         geocoder: NominatimGeocoder,
+        live_feed: PublicNodeFeed,
     ) -> None:
         super().__init__(address, handler)
         self.elevation_provider = provider
         self.geocoder = geocoder
+        self.live_feed = live_feed
 
 
 def make_server(
@@ -283,6 +326,7 @@ def make_server(
     port: int,
     provider: ElevationProvider | None = None,
     geocoder: NominatimGeocoder | None = None,
+    live_feed: PublicNodeFeed | None = None,
 ) -> MapServer:
     """Create a threaded map server bound to ``host``/``port``."""
     return MapServer(
@@ -290,6 +334,7 @@ def make_server(
         MapRequestHandler,
         provider or SrtmTileProvider(),
         geocoder or NominatimGeocoder(),
+        live_feed or PublicNodeFeed(),
     )
 
 
@@ -307,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
         help="local SRTM tiles (default) or the OpenTopoData API",
     )
     parser.add_argument("--dataset", default=DEFAULT_DATASET)
+    parser.add_argument("--live-url", default=DEFAULT_LIVE_URL)
+    parser.add_argument("--live-max-age-hours", type=float, default=168.0)
+    parser.add_argument("--live-refresh-seconds", type=float, default=300.0)
     args = parser.parse_args(argv)
 
     if args.elevation_source == "srtm":
@@ -315,9 +363,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         provider = OpenTopoDataProvider(dataset=args.dataset)
         source = f"OpenTopoData {args.dataset}"
-    server = make_server(args.host, args.port, provider)
+    live_feed = PublicNodeFeed(
+        url=args.live_url,
+        max_age_hours=args.live_max_age_hours,
+        refresh_seconds=args.live_refresh_seconds,
+    )
+    server = make_server(args.host, args.port, provider, live_feed=live_feed)
     print(
-        f"meshtastic-sim map: http://{args.host}:{args.port}/ (elevation: {source})",
+        f"meshtastic-sim map: http://{args.host}:{args.port}/ "
+        f"(elevation: {source}; live nodes: {args.live_url})",
         flush=True,
     )
     try:
