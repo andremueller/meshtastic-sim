@@ -77,6 +77,9 @@
   .node-head b { min-width: 28px; }
   .node-head span { color: var(--muted); }
   .node-head button { margin-left: auto; padding: 0 7px; line-height: 20px; }
+  .node-head button:hover { color: var(--bad); border-color: var(--bad); }
+  .leaflet-popup-content .delete-node { margin-top: 6px; background: #fee2e2; border-color: #fca5a5; color: #991b1b; padding: 3px 9px; border-radius: 5px; cursor: pointer; }
+  .leaflet-popup-content .delete-node:hover { background: #fecaca; }
   .node-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-top: 6px; }
   .node-fields label { display: flex; justify-content: space-between; align-items: center; gap: 4px; color: var(--muted); }
   .node-fields input { width: 68px; }
@@ -199,6 +202,7 @@ const linkLayer = L.layerGroup().addTo(map);
 const planLayer = L.layerGroup().addTo(map);
 const searchLayer = L.layerGroup().addTo(map);
 const liveLayer = L.layerGroup();
+const markerByNode = new Map();
 
 const state = {
   nodes: [],
@@ -270,8 +274,18 @@ function dotClass(node) {
   return "relay2";
 }
 
+function updateMarkerClasses() {
+  for (const [id, marker] of markerByNode) {
+    const element = marker.getElement();
+    if (!element) continue;
+    const dot = element.querySelector(".node-dot");
+    if (dot) dot.className = `node-dot ${dotClass(nodeById(id))}`;
+  }
+}
+
 function renderMarkers() {
   nodeLayer.clearLayers();
+  markerByNode.clear();
   for (const node of state.nodes) {
     const icon = L.divIcon({
       className: "node-icon",
@@ -284,6 +298,7 @@ function renderMarkers() {
       keyboard: false,
       title: node.id,
     });
+    markerByNode.set(node.id, marker);
     marker.on("dragend", (event) => {
       const point = event.target.getLatLng();
       node.lat = point.lat;
@@ -294,13 +309,30 @@ function renderMarkers() {
     marker.on("click", () => {
       state.source = node.id;
       $("source").value = node.id;
-      renderMarkers();
+      updateMarkerClasses();
       renderResults();
     });
     marker.bindTooltip(
       `${node.id}<br>${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}` +
         (node.elevation_m != null ? `<br>${Math.round(node.elevation_m)} m ground` : ""),
     );
+    marker.bindPopup(
+      `<b>${escapeHtml(node.id)}</b><br>` +
+        `${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}` +
+        (node.elevation_m != null
+          ? `<br>${Math.round(node.elevation_m)} m ground`
+          : "") +
+        '<br><button type="button" class="delete-node">Delete node</button>',
+    );
+    marker.on("popupopen", (event) => {
+      const button = event.popup.getElement().querySelector(".delete-node");
+      if (button) {
+        button.addEventListener("click", () => {
+          map.closePopup();
+          removeNode(node.id);
+        });
+      }
+    });
     marker.addTo(nodeLayer);
   }
 }
@@ -353,7 +385,7 @@ function renderNodeList() {
     .map(
       (node) => `
       <div class="node-row" data-id="${node.id}">
-        <div class="node-head"><b>${node.id}</b><span class="mono">${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}</span><button data-del="${node.id}" title="Remove">×</button></div>
+        <div class="node-head"><b>${node.id}</b><span class="mono">${node.lat.toFixed(4)}, ${node.lon.toFixed(4)}</span><button data-del="${node.id}" title="Delete node" aria-label="Delete ${node.id}">×</button></div>
         <div class="node-fields">
           <label>tx <input data-field="tx_power_dbm" type="number" step="0.5" value="${node.tx_power_dbm}"></label>
           <label>gain <input data-field="antenna_gain_dbi" type="number" step="0.1" value="${node.antenna_gain_dbi}"></label>
@@ -817,7 +849,7 @@ $("nodes").addEventListener("click", (event) => {
 });
 $("source").addEventListener("change", () => {
   state.source = $("source").value;
-  renderMarkers();
+  updateMarkerClasses();
   renderResults();
 });
 $("analyze").addEventListener("click", analyze);

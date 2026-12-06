@@ -117,7 +117,7 @@ PYTHONPATH=src python3 -m meshtastic_sim examples/wangen-ulm.json --terrain --so
 
 `--terrain` samples 1-arcsecond SRTM tiles (Skadi, AWS Open Data), downloaded lazily and cached under `~/.cache/meshtastic-sim/srtm`; set `MESHTASTIC_SIM_DEM_CACHE` to move it. Each profile gets free-space loss plus Bullington multiple-edge diffraction over the terrain, including Earth curvature; the map's elevation profile shows the first Fresnel zone. `--terrain-source api` uses the public OpenTopoData API instead (cached under `~/.cache/meshtastic-sim/elevation.json`). Terrain, fading, clutter, airtime, and traffic remain approximations or omissions; the output labels the result as an optimistic upper bound.
 
-The interactive map searches places through Nominatim, places nodes by clicking, computes terrain-aware links and reachability, and plans relay chains with an elevation profile:
+The interactive map searches places through Nominatim, places nodes by clicking, removes them individually via the marker popup or the × in the node list, computes terrain-aware links and reachability, and plans relay chains with an elevation profile:
 
 ```bash
 PYTHONPATH=src python3 -m meshtastic_sim.webapp --host 127.0.0.1 --port 8765
